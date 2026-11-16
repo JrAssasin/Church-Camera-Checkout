@@ -18,7 +18,7 @@ body{
 body{
   background:#f3f4f6;
   color:#111;
-  overflow-x:hidden;
+  overflow:hidden;   /* page never scrolls — only the grid does */
 }
 
 /* =========================================
@@ -27,7 +27,9 @@ body{
 
 .app{
   display:flex;
-  min-height:100vh;
+  height:100vh;
+  height:100dvh;
+  overflow:hidden;
 }
 
 /* =========================================
@@ -111,12 +113,14 @@ body{
 ========================================= */
 
 .main{
-  margin-left:96px;
-  width:calc(100% - 96px);
+  margin-left: clamp(72px, 8vw, 100px);
+  width: calc(100% - clamp(72px, 8vw, 100px));
 
-  display:flex;
-  flex-direction:column;
-  min-height:100vh;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* =========================================
@@ -125,6 +129,7 @@ body{
 
 .top-bar{
   height:56px;
+  flex-shrink:0;
   background:#000;
 
   display:flex;
@@ -168,10 +173,14 @@ body{
   gap:20px;
 
   padding:24px;
-  padding-bottom:80px;
 
   justify-content:center;
   align-content:start;     /* rows only as tall as their content */
+
+  /* grid scrolls independently — bars stay fixed */
+  overflow-y:auto;
+  flex:1;
+  min-height:0;
 }
 
 @media (orientation:landscape){
@@ -302,10 +311,8 @@ body{
 ========================================= */
 
 .bottom-bar{
-  position: fixed !important;
-  left: clamp(72px, 8vw, 100px);
-  right: 0;
-  bottom: 0 !important;
+  position: relative;
+  flex-shrink: 0;
   height: clamp(40px, 5vh, 52px);
   background:#000;
   color:#fff;
@@ -842,14 +849,6 @@ body.admin-active .top-bar{
 
 @media(max-width:600px){
 
-  .sidebar{
-    width:80px;
-  }
-
-  .main{
-    margin-left:80px;
-  }
-
   .camera-grid{
     grid-template-columns:repeat(2,1fr);
     gap:14px;
@@ -1159,7 +1158,6 @@ button:disabled {
 .camera-grid {
   gap: clamp(12px, 2vw, 24px);
   padding: clamp(14px, 2.5vw, 28px);
-  padding-bottom: clamp(60px, 8vh, 90px);
 }
 
 /* camera card text */
@@ -1383,7 +1381,7 @@ button:disabled {
 
 .app-visible {
   opacity: 1;
-  transform: translateY(0);
+  transform: none;   /* any transform here breaks position:fixed for the sidebar */
 }
 
 /* =========================================
@@ -1589,4 +1587,34 @@ button:disabled {
 #toastNotif.toast-hidden {
   opacity: 0 !important;
   transform: translateX(-50%) translateY(12px);
+}
+
+/* =========================================
+   SD CARD CHECKOUT (v2.8.0)
+========================================= */
+
+/* admin-only sidebar tabs hide themselves for students */
+.tab-button.hidden {
+  display: none;
+}
+
+/* four icons fit on short screens */
+.admin-tabs {
+  gap: clamp(8px, 2vh, 16px);
+}
+
+/* SD card tile: dark square with the sd card icon centered */
+.sd-card-image {
+  background-color: #111;
+  background-image: url('images/ui/sdcard_icon_on.png');
+  background-size: 48%;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+
+/* sd icon in the confirm popup (icon is made for dark backgrounds) */
+.confirm-image-sd {
+  background: #111;
+  padding: 18px;
+  object-fit: contain;
 }
