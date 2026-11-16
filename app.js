@@ -1,6 +1,6 @@
 /* ==================================================
    FREEDOM CAMERA CHECKOUT SYSTEM
-   app.js — v2.3.0
+   app.js — v2.8.0
 ================================================== */
 
 /* =========================
@@ -38,6 +38,7 @@ let cameraImageData = "";
 let checkoutAction = null;   // "in" or "out"
 let selectedSdCard = null;   // "SD Card 1" etc.
 let selectedEvent  = null;   // "VBS", "Sunday Sing", etc.
+let activeSdIndex  = null;   // set when the item being checked out is an SD card
 
 /* =========================
    STORAGE KEYS
@@ -49,7 +50,8 @@ const LS = {
   LOGS          : "cc_logs",
   REQUESTS      : "cc_requests",
   LAST_REPORT   : "cc_last_report",
-  EVENTS        : "cc_events"
+  EVENTS        : "cc_events",
+  SDCARDS       : "cc_sdcards"
 };
 
 /* =========================
@@ -126,6 +128,14 @@ let events =
    SAVE HELPERS
 ========================= */
 
+// SD cards — checked out separately from cameras
+const defaultSdCards = ["SD Card 1","SD Card 2","SD Card 3","SD Card 4","SD Card 5","Personal"]
+  .map(name => ({ name, status:"in", user:"Available", event:null }));
+
+const sdCards =
+  JSON.parse(localStorage.getItem(LS.SDCARDS)) || structuredClone(defaultSdCards);
+
+function saveSdCards()  { localStorage.setItem(LS.SDCARDS,  JSON.stringify(sdCards));  }
 function saveCameras()  { localStorage.setItem(LS.CAMERAS,  JSON.stringify(cameras));  }
 function saveUsers()    { localStorage.setItem(LS.USERS,    JSON.stringify(users));    }
 function saveLogs()     { localStorage.setItem(LS.LOGS,     JSON.stringify(logs));     }
@@ -449,16 +459,11 @@ adminToggle.onclick = () => {
     isAdminMode   = false;
     loggedInAdmin = null;
 
-    adminTabs.classList.add("hidden");
     adminToggle.src = "images/ui/admin_icon_off.png";
     spinAdminIcon();
 
-    tabIcons.forEach((icon, i) => {
-      const names = ["cameras","logs","staff"];
-      icon.src = `images/ui/${names[i]}_icon_off.png`;
-    });
-
     activeTab = "cameras";
+    refreshTabs();
     updateAdminGlow();
     render();
     return;
@@ -471,24 +476,35 @@ adminToggle.onclick = () => {
    TAB SWITCHING
 ================================================== */
 
+// order here MUST match the order of the tab buttons in index.html
+const TABS = [
+  { name:"cameras", icon:"cameras", adminOnly:false },
+  { name:"sdcards", icon:"sdcard",  adminOnly:false },
+  { name:"logs",    icon:"logs",    adminOnly:true  },
+  { name:"staff",   icon:"staff",   adminOnly:true  }
+];
+
+const tabButtons = adminTabs.querySelectorAll(".tab-button");
+
+// show/hide admin-only tabs and light up the active tab's icon
+function refreshTabs(){
+  TABS.forEach((tab, i) => {
+    tabButtons[i].classList.toggle("hidden", tab.adminOnly && !isAdminMode);
+    tabIcons[i].src =
+      `images/ui/${tab.icon}_icon_${tab.name === activeTab ? "on" : "off"}.png`;
+  });
+}
+
 function setActiveTab(index, name){
   activeTab = name;
-
-  tabIcons.forEach((icon, i) => {
-    const names = ["cameras","logs","staff"];
-    icon.src = `images/ui/${names[i]}_icon_off.png`;
-  });
-
-  const names = ["cameras","logs","staff"];
-  tabIcons[index].src = `images/ui/${names[index]}_icon_on.png`;
-
+  refreshTabs();
   bounceTabIcon(index);
   render();
 }
 
-tabIcons[0].onclick = () => setActiveTab(0, "cameras");
-tabIcons[1].onclick = () => setActiveTab(1, "logs");
-tabIcons[2].onclick = () => setActiveTab(2, "staff");
+tabIcons.forEach((icon, i) => {
+  icon.onclick = () => setActiveTab(i, TABS[i].name);
+});
 
 /* ==================================================
    MAIN RENDER
@@ -502,6 +518,7 @@ function render(){
   if(activeTab === "cameras") renderCameras();
   if(activeTab === "logs")    renderLogs();
   if(activeTab === "staff")   renderStaff();
+  if(activeTab === "sdcards") renderSdCards();
 
   renderRequestBadge();
 }
@@ -673,7 +690,7 @@ function renderCameras(){
     if(!isAdminMode){
       card.onclick = () => {
         if(cam.disabled) return;
-        activeCameraIndex = index;
+        activeCameraIndex = index; activeSdIndex = null;
         openScanModal(cam.name);
       };
     }
@@ -761,7 +778,7 @@ function renderCameras(){
       checkOut.textContent = "Check Out";
       checkOut.onclick = e => {
         e.stopPropagation();
-        activeCameraIndex = index;
+        activeCameraIndex = index; activeSdIndex = null;
         openScanModal(cam.name);
       };
 
@@ -1169,7 +1186,7 @@ scanConfirmBtn.onclick = () => {
 
 scanCancelBtn.onclick = () => {
   hideModal(scanModal);
-  activeCameraIndex = null;
+  activeCameraIndex = null; activeSdIndex = null;
   scannedUser       = null;
   checkoutAction    = null;
 };
@@ -1188,15 +1205,9 @@ function handleScan(id){
       isAdminMode   = true;
       loggedInAdmin = name;
 
-      adminTabs.classList.remove("hidden");
       adminToggle.src = "images/ui/admin_icon_on.png";
-
-      tabIcons.forEach((icon, i) => {
-        const names = ["cameras","logs","staff"];
-        icon.src = `images/ui/${names[i]}_icon_off.png`;
-      });
-      tabIcons[0].src = "images/ui/cameras_icon_on.png";
       activeTab = "cameras";
+      refreshTabs();
 
       updateAdminGlow();
       triggerAdminPulse();
@@ -1212,11 +1223,11 @@ function handleScan(id){
   // determine action from camera status — if camera is in, admin is checking out
   // if camera is out, admin is checking in (they can do both regardless of who has it)
   if(isAdminMode){
-    const cam = cameras[activeCameraIndex];
+    const cam = activeItem();
     checkoutAction = cam.status === "in" ? "out" : "in";
 
     if(checkoutAction === "out"){
-      openSdModal();     // checkout needs SD card + event
+      startCheckoutSteps();   // camera: SD card + event / SD card: event
     } else {
       showConfirmModal(); // check in goes straight to confirm
     }
@@ -1232,7 +1243,8 @@ function handleScan(id){
 ================================================== */
 
 function openChoiceModal(name){
-  const cam = cameras[activeCameraIndex];
+  const cam = activeItem();
+  const itemLabel = activeSdIndex !== null ? "SD card" : "camera";
   choiceTitle.textContent = `${name} — ${cam.name}`;
 
   // admins bypass this entirely — this screen is students only
@@ -1241,10 +1253,10 @@ function openChoiceModal(name){
   if(cam.status === "out" && cam.user !== name){
     // camera is checked out by someone else — block student
     hideModal(choiceModal);
-    activeCameraIndex = null;
+    activeCameraIndex = null; activeSdIndex = null;
     scannedUser       = null;
     checkoutAction    = null;
-    showOwnershipError(cam.user);
+    showOwnershipError(cam.user, itemLabel);
     return;
   }
 
@@ -1270,12 +1282,12 @@ choiceCheckIn.onclick = () => {
 choiceCheckOut.onclick = () => {
   checkoutAction = "out";
   hideModal(choiceModal);
-  openSdModal();
+  startCheckoutSteps();
 };
 
 choiceCancel.onclick = () => {
   hideModal(choiceModal);
-  activeCameraIndex = null;
+  activeCameraIndex = null; activeSdIndex = null;
   scannedUser       = null;
   checkoutAction    = null;
 };
@@ -1371,8 +1383,21 @@ eventSubmitBtn.onclick = () => {
 
 eventCancelBtn.onclick = () => {
   hideModal(eventModal);
-  // go back to SD card selection
-  openSdModal();
+
+  if(activeSdIndex !== null){
+    // SD card checkout: students go back to the choice screen, admins just close
+    if(isAdminMode){
+      activeSdIndex  = null;
+      scannedUser    = null;
+      checkoutAction = null;
+      selectedEvent  = null;
+    } else {
+      openChoiceModal(scannedUser);
+    }
+  } else {
+    // camera checkout: go back to SD card selection
+    openSdModal();
+  }
 };
 
 /* ==================================================
@@ -1380,20 +1405,22 @@ eventCancelBtn.onclick = () => {
 ================================================== */
 
 function showConfirmModal(){
-  const cam = cameras[activeCameraIndex];
+  const cam  = activeItem();
+  const isSd = activeSdIndex !== null;
 
-  confirmImage.src  = cam.image;
+  confirmImage.src = isSd ? "images/ui/sdcard_icon_on.png" : cam.image;
+  confirmImage.classList.toggle("confirm-image-sd", isSd);
   confirmCamera.textContent = cam.name;
 
   if(checkoutAction === "out"){
-    const sdPart    = selectedSdCard ? ` • ${selectedSdCard}` : "";
+    const sdPart    = (!isSd && selectedSdCard) ? ` • ${selectedSdCard}` : "";
     const evPart    = selectedEvent  ? ` • ${selectedEvent}`  : "";
     confirmUser.textContent = `Check out to ${scannedUser}${sdPart}${evPart}`;
   } else {
     confirmUser.textContent = `Check in from ${cam.user}`;
   }
 
-  const canRequest = checkoutAction === "out" && cam.requestsAllowed !== false;
+  const canRequest = !isSd && checkoutAction === "out" && cam.requestsAllowed !== false;
   takeHomeBtn.style.display = canRequest ? "inline-block" : "none";
 
   showModal(confirmModal);
@@ -1408,7 +1435,7 @@ takeHomeBtn.onclick = () => {
 
 confirmNo.onclick = () => {
   hideModal(confirmModal);
-  activeCameraIndex = null;
+  activeCameraIndex = null; activeSdIndex = null;
   scannedUser       = null;
   checkoutAction    = null;
   selectedSdCard    = null;
@@ -1416,6 +1443,8 @@ confirmNo.onclick = () => {
 };
 
 function doCheckout(takeHome){
+  if(activeSdIndex !== null){ doSdCheckout(); return; }
+
   const cam = cameras[activeCameraIndex];
 
   if(checkoutAction === "out"){
@@ -1439,7 +1468,7 @@ function doCheckout(takeHome){
 
   saveCameras();
   hideModal(confirmModal);
-  activeCameraIndex = null;
+  activeCameraIndex = null; activeSdIndex = null;
   scannedUser       = null;
   checkoutAction    = null;
   selectedSdCard    = null;
@@ -1484,7 +1513,7 @@ takeHomeSubmitBtn.onclick = () => {
   addLog("Take-Home Requested", `${cam.name} — ${scannedUser}: "${reason}"`);
 
   hideModal(takeHomeModal);
-  activeCameraIndex = null;
+  activeCameraIndex = null; activeSdIndex = null;
   scannedUser       = null;
   checkoutAction    = null;
   selectedSdCard    = null;
@@ -1567,8 +1596,8 @@ const ownershipModal  = document.getElementById("ownershipModal");
 const ownershipMsg    = document.getElementById("ownershipMsg");
 const ownershipOk     = document.getElementById("ownershipOk");
 
-function showOwnershipError(ownerName){
-  ownershipMsg.textContent = `This camera was checked out by ${ownerName}. Only an admin can check it in.`;
+function showOwnershipError(ownerName, itemLabel = "camera"){
+  ownershipMsg.textContent = `This ${itemLabel} was checked out by ${ownerName}. Only an admin can check it in.`;
   showModal(ownershipModal);
 }
 
@@ -1732,8 +1761,123 @@ function openGenericConfirm(title, message, callback){
 ================================================== */
 
 window.addEventListener("beforeunload", () => {
-  saveCameras(); saveUsers(); saveLogs(); saveRequests();
+  saveCameras(); saveUsers(); saveLogs(); saveRequests(); saveSdCards();
 });
+
+/* ==================================================
+   SD CARDS — separate checkout
+   Same flow as cameras: ID -> check in/out ->
+   "what are you shooting?" -> confirm
+================================================== */
+
+// the item currently moving through the checkout flow
+function activeItem(){
+  return activeSdIndex !== null ? sdCards[activeSdIndex] : cameras[activeCameraIndex];
+}
+
+// first step after choosing "check out"
+function startCheckoutSteps(){
+  if(activeSdIndex !== null) openEventModal();   // SD cards skip the SD picker
+  else                       openSdModal();
+}
+
+function renderSdCards(){
+  grid.innerHTML = "";
+
+  sdCards.forEach((sd, index) => {
+    const card = document.createElement("div");
+    card.className = "camera-card sd-card fade-in";
+
+    const image = document.createElement("div");
+    image.className = "camera-image sd-card-image";
+
+    const status = document.createElement("div");
+    status.className = "camera-status " + (sd.status === "in" ? "status-in" : "status-out");
+    status.textContent = sd.status === "in"
+      ? "Available"
+      : "With " + sd.user + (sd.event ? " • " + sd.event : "");
+
+    const footer = document.createElement("div");
+    footer.className = "camera-footer";
+    footer.textContent = sd.name;
+
+    card.append(image, status, footer);
+
+    if(!isAdminMode){
+      // students tap the card to start
+      card.onclick = () => {
+        activeSdIndex     = index;
+        activeCameraIndex = null;
+        openScanModal(sd.name);
+      };
+    } else {
+      // admins get the same Check In / Check Out buttons the cameras have
+      const controls = document.createElement("div");
+      controls.className = "admin-camera-controls";
+
+      const split = document.createElement("div");
+      split.className = "admin-split-button";
+
+      const checkIn = document.createElement("button");
+      checkIn.className   = "checkin-btn";
+      checkIn.textContent = "Check In";
+      checkIn.onclick = e => {
+        e.stopPropagation();
+        sd.status = "in";
+        sd.user   = "Available";
+        sd.event  = null;
+        saveSdCards();
+        addLog("SD Card Check In", sd.name);
+        render();
+      };
+
+      const checkOut = document.createElement("button");
+      checkOut.className   = "checkout-btn";
+      checkOut.textContent = "Check Out";
+      checkOut.onclick = e => {
+        e.stopPropagation();
+        activeSdIndex     = index;
+        activeCameraIndex = null;
+        openScanModal(sd.name);
+      };
+
+      split.append(checkIn, checkOut);
+      controls.append(split);
+      card.appendChild(controls);
+    }
+
+    grid.appendChild(card);
+  });
+}
+
+function doSdCheckout(){
+  const sd = sdCards[activeSdIndex];
+
+  if(checkoutAction === "out"){
+    sd.status = "out";
+    sd.user   = scannedUser;
+    sd.event  = selectedEvent || null;
+    addLog(
+      "SD Card Check Out",
+      `${sd.name} — ${scannedUser}` + (selectedEvent ? ` [${selectedEvent}]` : "")
+    );
+  } else {
+    sd.status = "in";
+    sd.user   = "Available";
+    sd.event  = null;
+    addLog("SD Card Check In", `${sd.name} — ${scannedUser}`);
+  }
+
+  saveSdCards();
+  hideModal(confirmModal);
+  activeSdIndex     = null;
+  activeCameraIndex = null;
+  scannedUser       = null;
+  checkoutAction    = null;
+  selectedSdCard    = null;
+  selectedEvent     = null;
+  render();
+}
 
 /* ==================================================
    APP VERSION
@@ -1741,7 +1885,7 @@ window.addEventListener("beforeunload", () => {
    Also bump the ?v= numbers in index.html to match.
 ================================================== */
 
-const APP_VERSION = "2.7.2";
+const APP_VERSION = "2.8.0";
 
 /* ==================================================
    DATA MIGRATION
@@ -1768,10 +1912,25 @@ function migrateData(){
   // ensure every camera has all required fields
   cameras.forEach(cam => {
     if(cam.requestsAllowed === undefined) cam.requestsAllowed = true;
-    if(cam.takeHome       === undefined) cam.takeHome        = false;
-    if(cam.disabled       === undefined) cam.disabled        = false;
-    if(cam.sdCard         === undefined) cam.sdCard          = null;
+    if(cam.takeHome        === undefined) cam.takeHome        = false;
+    if(cam.disabled        === undefined) cam.disabled        = false;
+    if(cam.sdCard          === undefined) cam.sdCard          = null;
   });
+
+  // add Personal Camera if it doesn't exist yet
+  const hasPersonal = cameras.some(c => c.name === "Personal Camera");
+  if(!hasPersonal){
+    cameras.push({
+      name            : "Personal Camera",
+      status          : "in",
+      user            : "Available",
+      image           : "images/cameras/no_camera.png",
+      disabled        : false,
+      takeHome        : false,
+      requestsAllowed : true
+    });
+    console.log("Personal Camera added by migration");
+  }
 
   saveCameras();
 
@@ -1789,4 +1948,5 @@ migrateData();
 startClock();
 checkWeeklyReport();
 runSplash();
+refreshTabs();
 render();
