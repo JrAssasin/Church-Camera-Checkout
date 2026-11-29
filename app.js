@@ -84,7 +84,9 @@ const defaultUsers = {
   "592817":"Thomas Pasiecznik",
   "718593":"Zeke Panter",
   "936185":"Abby Dephouse",
-  "843809":"Josh Wepking"
+  "843809":"Josh Wepking",
+  "264865":"Sam Wood",
+  "317271":"Braxton Stapleton"
 };
 
 const admins = [
