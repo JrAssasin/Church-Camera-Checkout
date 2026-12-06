@@ -137,12 +137,102 @@ const defaultSdCards = ["SD Card 1","SD Card 2","SD Card 3","SD Card 4","SD Card
 const sdCards =
   JSON.parse(localStorage.getItem(LS.SDCARDS)) || structuredClone(defaultSdCards);
 
-function saveSdCards()  { localStorage.setItem(LS.SDCARDS,  JSON.stringify(sdCards));  }
-function saveCameras()  { localStorage.setItem(LS.CAMERAS,  JSON.stringify(cameras));  }
-function saveUsers()    { localStorage.setItem(LS.USERS,    JSON.stringify(users));    }
-function saveLogs()     { localStorage.setItem(LS.LOGS,     JSON.stringify(logs));     }
-function saveRequests() { localStorage.setItem(LS.REQUESTS, JSON.stringify(requests)); }
-function saveEvents()   { localStorage.setItem(LS.EVENTS,   JSON.stringify(events));   }
+function saveSdCards()  { queueSave(); }
+function saveCameras()  { queueSave(); }
+function saveUsers()    { queueSave(); }
+function saveLogs()     { queueSave(); }
+function saveRequests() { queueSave(); }
+function saveEvents()   { queueSave(); }
+
+/* ==================================================
+   SERVER SYNC
+   One shared copy of the data lives on the server.
+================================================== */
+
+let serverRev   = 0;
+let saving      = false;
+let saveAgain   = false;
+let saveTimer   = null;
+let lastReport  = Number(localStorage.getItem(LS.LAST_REPORT)) || 0;
+
+function snapshot(){
+  return { cameras, users, admins, logs, requests, events, sdCards, lastReport };
+}
+
+function applyServerState(s){
+  serverRev = s.rev;
+  const d = s.data;
+  if(!d) return;
+
+  const keepAdmins = d.admins || admins.slice();
+
+  cameras.splice(0, cameras.length, ...(d.cameras || []));
+  sdCards.splice(0, sdCards.length, ...(d.sdCards || []));
+  admins.splice(0, admins.length, ...keepAdmins);
+
+  Object.keys(users).forEach(k => delete users[k]);
+  Object.assign(users, d.users || {});
+
+  logs     = d.logs     || [];
+  requests = d.requests || [];
+  events   = d.events   || events;
+  if(d.lastReport) lastReport = d.lastReport;
+}
+
+function queueSave(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { saveTimer = null; pushState(); }, 150);
+}
+
+async function pushState(){
+  if(saving){ saveAgain = true; return; }
+  saving = true;
+
+  try{
+    const res = await fetch("/api/state", {
+      method  : "PUT",
+      headers : { "Content-Type":"application/json" },
+      body    : JSON.stringify({ baseRev: serverRev, data: snapshot() })
+    });
+
+    if(res.status === 409){
+      // someone else saved first — show their version, ask to retry
+      applyServerState(await res.json());
+      saveAgain = false;
+      render();
+      showToast("Someone else just made a change. Please try again.");
+    } else if(res.ok){
+      serverRev = (await res.json()).rev;
+    } else {
+      throw new Error("HTTP " + res.status);
+    }
+  } catch(err){
+    console.error("Save failed:", err);
+    showToast("Can't reach the server. Change not saved.");
+  }
+
+  saving = false;
+  if(saveAgain){ saveAgain = false; pushState(); }
+}
+
+// check for changes from other devices every 5 seconds
+async function pollServer(){
+  if(saving || saveTimer) return;
+  if(document.querySelector(".modal:not(.hidden)")) return;      // mid-checkout
+  if(document.querySelector(".camera-card.dragging")) return;    // mid-drag
+  const tag = document.activeElement?.tagName;
+  if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+  try{
+    const res = await fetch("/api/state", { cache:"no-cache" });
+    if(!res.ok) return;
+    const s = await res.json();
+    if(s.data && s.rev !== serverRev){
+      applyServerState(s);
+      render();
+    }
+  } catch(err){ /* offline, try again next time */ }
+}
 
 /* =========================
    LOGGING
