@@ -251,6 +251,7 @@ function addLog(action, detail){
     detail,
     admin : displayName
   });
+     if(logs.length > 2000) logs.length = 2000;
   saveLogs();
 }
 
@@ -492,7 +493,7 @@ function checkWeeklyReport(){
   const oneWeek  = 7 * 24 * 60 * 60 * 1000;
 
   // send if never sent before, or it's been 7+ days
-  if(!lastSent || (now - parseInt(lastSent)) >= oneWeek){
+    if(!lastReport || (now - lastReport) >= oneWeek){
     sendWeeklyReport();
   }
 }
@@ -508,7 +509,7 @@ function sendWeeklyReport(){
 
   if(weekLogs.length === 0){
     // nothing to report — still update timestamp so we don't check every load
-    localStorage.setItem(LS.LAST_REPORT, Date.now().toString());
+    lastReport = Date.now(); queueSave();
     return;
   }
 
@@ -533,7 +534,7 @@ function sendWeeklyReport(){
       week     : weekStr,
       logs     : logText
     }).then(() => {
-      localStorage.setItem(LS.LAST_REPORT, Date.now().toString());
+      lastReport = Date.now(); queueSave();
       console.log("Weekly report sent.");
     }).catch(err => {
       console.error("Email failed:", err);
@@ -1849,14 +1850,6 @@ function openGenericConfirm(title, message, callback){
 }
 
 /* ==================================================
-   SAVE ON UNLOAD
-================================================== */
-
-window.addEventListener("beforeunload", () => {
-  saveCameras(); saveUsers(); saveLogs(); saveRequests(); saveSdCards();
-});
-
-/* ==================================================
    SD CARDS — separate checkout
    Same flow as cameras: ID -> check in/out ->
    "what are you shooting?" -> confirm
@@ -1977,7 +1970,7 @@ function doSdCheckout(){
    Also bump the ?v= numbers in index.html to match.
 ================================================== */
 
-const APP_VERSION = "2.8.0";
+const APP_VERSION = "2.9.0";
 
 /* ==================================================
    DATA MIGRATION
@@ -1987,58 +1980,50 @@ const APP_VERSION = "2.8.0";
 ================================================== */
 
 function migrateData(){
+  let changed = false;
 
-  const savedVersion = localStorage.getItem("cc_version");
-
-  // FIX: patch old corrupted name from previous version
-  // scan all users and fix "Josh Wepking — Lead Developer" -> "Josh Wepking"
-  let userFixed = false;
   Object.keys(users).forEach(id => {
     if(users[id] === "Josh Wepking — Lead Developer"){
-      users[id] = "Josh Wepking";
-      userFixed = true;
+      users[id] = "Josh Wepking"; changed = true;
     }
   });
-  if(userFixed) saveUsers();
 
-  // ensure every camera has all required fields
   cameras.forEach(cam => {
-    if(cam.requestsAllowed === undefined) cam.requestsAllowed = true;
-    if(cam.takeHome        === undefined) cam.takeHome        = false;
-    if(cam.disabled        === undefined) cam.disabled        = false;
-    if(cam.sdCard          === undefined) cam.sdCard          = null;
+    if(cam.requestsAllowed === undefined){ cam.requestsAllowed = true;  changed = true; }
+    if(cam.takeHome        === undefined){ cam.takeHome        = false; changed = true; }
+    if(cam.disabled        === undefined){ cam.disabled        = false; changed = true; }
+    if(cam.sdCard          === undefined){ cam.sdCard          = null;  changed = true; }
   });
 
-  // add Personal Camera if it doesn't exist yet
-  const hasPersonal = cameras.some(c => c.name === "Personal Camera");
-  if(!hasPersonal){
-    cameras.push({
-      name            : "Personal Camera",
-      status          : "in",
-      user            : "Available",
-      image           : "images/cameras/no_camera.png",
-      disabled        : false,
-      takeHome        : false,
-      requestsAllowed : true
-    });
-    console.log("Personal Camera added by migration");
-  }
-
-  saveCameras();
-
-  if(savedVersion !== APP_VERSION){
-    localStorage.setItem("cc_version", APP_VERSION);
-    console.log(`App migrated from v${savedVersion || "unknown"} to v${APP_VERSION}`);
-  }
+  if(changed) queueSave();
+  localStorage.setItem("cc_version", APP_VERSION);
 }
 
 /* ==================================================
    BOOT
 ================================================== */
 
-migrateData();
-startClock();
-checkWeeklyReport();
-runSplash();
-refreshTabs();
-render();
+async function boot(){
+  let needSeed = false;
+
+  try{
+    const res = await fetch("/api/state", { cache:"no-cache" });
+    const s   = await res.json();
+    if(s.data) applyServerState(s);
+    else { serverRev = s.rev; needSeed = true; }   // first ever run
+  } catch(err){
+    console.warn("Server unreachable, using this device's data", err);
+  }
+
+  migrateData();
+  if(needSeed) queueSave();
+
+  startClock();
+  checkWeeklyReport();
+  runSplash();
+  refreshTabs();
+  render();
+  setInterval(pollServer, 5000);
+}
+
+boot();
