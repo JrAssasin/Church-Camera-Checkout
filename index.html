@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="Camera Checkout">
   <meta name="theme-color" content="#000000">
   <link rel="apple-touch-icon" href="images/icons/icon-180.png">
-  <link rel="stylesheet" href="style.css?v=2.9.1">
+  <link rel="stylesheet" href="style.css?v=3.0.0">
 </head>
 <body>
 
@@ -744,6 +744,13 @@
       ></textarea>
     </div>
 
+    <div class="form-group">
+      <button type="button" id="takeHomeNotifyBtn" class="notify-btn">
+        🔔 Notify me when this is decided
+      </button>
+      <div id="takeHomeNotifyStatus" class="settings-sub" style="text-align:center"></div>
+    </div>
+
     <div class="modal-actions">
 
       <button id="takeHomeSubmitBtn" disabled>
@@ -809,11 +816,36 @@
 
 </div>
 
+  <div id="settingsModal" class="modal hidden">
+  <div class="modal-content">
+    <h2>Admin Settings</h2>
+    <p id="settingsWho"></p>
+
+    <div class="settings-row">
+      <div>
+        <strong>Notifications on this device</strong>
+        <div id="settingsDeviceStatus" class="settings-sub">Checking...</div>
+      </div>
+      <button type="button" id="settingsDeviceBtn" class="settings-btn">Turn on</button>
+    </div>
+
+    <div class="settings-section">Notify me about:</div>
+    <label class="settings-toggle"><input type="checkbox" id="prefRequests"><span>Take-home requests</span></label>
+    <label class="settings-toggle"><input type="checkbox" id="prefCheckouts"><span>Check outs</span></label>
+    <label class="settings-toggle"><input type="checkbox" id="prefCheckins"><span>Check ins</span></label>
+    <label class="settings-toggle"><input type="checkbox" id="prefSwaps"><span>Swaps</span></label>
+
+    <div class="modal-actions">
+      <button id="settingsCloseBtn">Done</button>
+    </div>
+  </div>
+</div>
+  
 <!-- =========================================
      JAVASCRIPT
 ========================================= -->
 
-<script src="app.js?v=2.9.0"></script>
+<script src="app.js?v=3.0.0"></script>
 
 </body>
 </html>
