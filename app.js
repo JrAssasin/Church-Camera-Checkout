@@ -1,6 +1,6 @@
 /* ==================================================
    FREEDOM CAMERA CHECKOUT SYSTEM
-   app.js — v2.9.0
+   app.js — v3.0.0
 ================================================== */
 
 /* =========================
@@ -49,6 +49,16 @@ let selectedSdCard = null;   // "SD Card 1" etc.
 let selectedEvent  = null;   // "VBS", "Sunday Sing", etc.
 let activeSdIndex  = null;   // set when the item being checked out is an SD card
 
+// swap flow state
+let swapFromUser   = null;   // person handing the item over
+let swapToUser     = null;   // person receiving it
+let scanPurpose    = "item"; // "admin" | "item" | "swap"
+
+// sign-in tickets — the server hands these out after it checks an ID
+let adminTicket = null;      // set while an admin is logged in
+let userTicket  = null;      // set after anyone enters a valid ID
+let saveWaiting = false;     // a change is waiting for someone to sign in
+
 /* =========================
    STORAGE KEYS
 ========================= */
@@ -77,33 +87,10 @@ const defaultCameras = [
   { name:"Personal Camera",      status:"in", user:"Available", image:"images/cameras/no_camera.png",           disabled:false, takeHome:false, requestsAllowed:true }
 ];
 
-const defaultUsers = {
-  "173956":"Alexie Flook",
-  "829517":"Amy Lopez",
-  "582901":"Aspen Wheeler",
-  "739615":"Brady Schauer",
-  "915873":"Cat Maynard",
-  "261958":"Cheyenne Wepking",
-  "804619":"Ciara Barreto",
-  "597183":"Izzy Wood",
-  "681295":"Jacob Aban",
-  "903175":"Jasmine Pender",
-  "715982":"Katie Jones",
-  "864591":"Morgan Murray",
-  "592817":"Thomas Pasiecznik",
-  "718593":"Zeke Panter",
-  "936185":"Abby Dephouse",
-  "843809":"Josh Wepking",
-  "264865":"Sam Wood",
-  "317271":"Braxton Stapleton"
-};
-
-const admins = [
-  "Cheyenne Wepking",
-  "Izzy Wood",
-  "Abby Dephouse",
-  "Josh Wepking"
-];
+// The staff list (names + ID codes) lives on the SERVER only.
+// These stay empty until an admin logs in.
+const users  = {};
+const admins = [];
 
 const roles = {
   "Josh Wepking" : "Lead Developer"
@@ -117,9 +104,6 @@ const roles = {
 
 const cameras =
   JSON.parse(localStorage.getItem(LS.CAMERAS)) || structuredClone(defaultCameras);
-
-const users =
-  JSON.parse(localStorage.getItem(LS.USERS)) || structuredClone(defaultUsers);
 
 let logs =
   JSON.parse(localStorage.getItem(LS.LOGS)) || [];
@@ -151,7 +135,23 @@ const sdCards =
 
 function saveSdCards()  { queueSave(); }
 function saveCameras()  { queueSave(); }
-function saveUsers()    { queueSave(); }
+async function saveUsers(){
+  if(!adminTicket) return;
+  try{
+    const res = await fetch("/api/staff", {
+      method  : "PUT",
+      headers : { "Content-Type":"application/json", "X-Ticket": adminTicket },
+      body    : JSON.stringify({ users, admins })
+    });
+    if(res.status === 401){ sessionExpired(); return; }
+    if(!res.ok){
+      const j = await res.json().catch(() => ({}));
+      showToast(j.error || "Couldn't save the staff list.");
+    }
+  } catch(err){
+    showToast("Can't reach the server. Staff change not saved.");
+  }
+}
 function saveLogs()     { queueSave(); }
 function saveRequests() { queueSave(); }
 function saveEvents()   { queueSave(); }
@@ -168,7 +168,7 @@ let saveTimer   = null;
 let lastReport  = Number(localStorage.getItem(LS.LAST_REPORT)) || 0;
 
 function snapshot(){
-  return { cameras, users, admins, logs, requests, events, sdCards, lastReport };
+  return { cameras, logs, requests, events, sdCards, lastReport };
 }
 
 function applyServerState(s){
@@ -176,14 +176,8 @@ function applyServerState(s){
   const d = s.data;
   if(!d) return;
 
-  const keepAdmins = d.admins || admins.slice();
-
   cameras.splice(0, cameras.length, ...(d.cameras || []));
   sdCards.splice(0, sdCards.length, ...(d.sdCards || []));
-  admins.splice(0, admins.length, ...keepAdmins);
-
-  Object.keys(users).forEach(k => delete users[k]);
-  Object.assign(users, d.users || {});
 
   logs     = d.logs     || [];
   requests = d.requests || [];
@@ -198,12 +192,16 @@ function queueSave(){
 
 async function pushState(){
   if(saving){ saveAgain = true; return; }
+
+  const ticket = adminTicket || userTicket;
+  if(!ticket){ saveWaiting = true; return; }   // nobody has entered an ID yet — save once they do
+
   saving = true;
 
   try{
     const res = await fetch("/api/state", {
       method  : "PUT",
-      headers : { "Content-Type":"application/json" },
+      headers : { "Content-Type":"application/json", "X-Ticket": ticket },
       body    : JSON.stringify({ baseRev: serverRev, data: snapshot() })
     });
 
@@ -213,6 +211,9 @@ async function pushState(){
       saveAgain = false;
       render();
       showToast("Someone else just made a change. Please try again.");
+    } else if(res.status === 401){
+      saveAgain = false;
+      sessionExpired();
     } else if(res.ok){
       serverRev = (await res.json()).rev;
     } else {
@@ -257,19 +258,21 @@ async function pollServer(){
    LOGGING
 ========================= */
 
-function addLog(action, detail){
+function addLog(action, detail, meta){
   const displayName = loggedInAdmin
     ? (roles[loggedInAdmin]
         ? `${loggedInAdmin} (${roles[loggedInAdmin]})`
         : loggedInAdmin)
     : "System";
 
-  logs.unshift({
+  const entry = {
     time  : new Date().toLocaleString(),
     action,
     detail,
     admin : displayName
-  });
+  };
+  if(meta) entry.meta = meta;      // used for notifications
+  logs.unshift(entry);
   if(logs.length > 2000) logs.length = 2000;
   saveLogs();
 }
@@ -300,6 +303,7 @@ const choiceModal   = document.getElementById("choiceModal");
 const choiceTitle   = document.getElementById("choiceTitle");
 const choiceCheckIn = document.getElementById("choiceCheckIn");
 const choiceCheckOut= document.getElementById("choiceCheckOut");
+const choiceSwap    = document.getElementById("choiceSwap");
 const choiceCancel  = document.getElementById("choiceCancel");
 
 // SD card modal
@@ -388,6 +392,8 @@ function generateID(){
 
 function updateAdminGlow(){
   document.body.classList.toggle("admin-active", isAdminMode);
+  const logo = document.getElementById("freedomLogo");
+  if(logo) logo.title = isAdminMode ? "Settings" : "";
 }
 
 function showModal(el) { el.classList.remove("hidden"); }
@@ -395,6 +401,57 @@ function hideModal(el) { el.classList.add("hidden");    }
 
 function getRequestForCamera(cameraIndex){
   return requests.find(r => r.cameraIndex === cameraIndex) || null;
+}
+
+/* ==================================================
+   SD CARD <-> CAMERA LINKING + FLOW RESET
+================================================== */
+
+function findSd(name){
+  return sdCards.find(s => s.name === name) || null;
+}
+
+// can this person pick this SD card right now?
+function sdAvailableFor(name, user){
+  const sd = findSd(name);
+  if(!sd) return true;                    // not tracked in the SD tab
+  if(name === "Personal") return true;    // personal cards aren't exclusive
+  return sd.status === "in" || sd.user === user;
+}
+
+// mark an SD card as out (shows up in the SD Cards tab)
+function markSdOut(name, user, event){
+  const sd = findSd(name);
+  if(!sd) return;
+  sd.status = "out";
+  sd.user   = user;
+  sd.event  = event || null;
+  saveSdCards();
+}
+
+// give back the SD card that went out with a camera
+// (call BEFORE changing cam.user)
+function releaseSdForCamera(cam){
+  if(!cam.sdCard) return;
+  const sd = findSd(cam.sdCard);
+  if(sd && sd.status === "out" && sd.user === cam.user){
+    sd.status = "in";
+    sd.user   = "Available";
+    sd.event  = null;
+    saveSdCards();
+  }
+  cam.sdCard = null;
+}
+
+// clear everything about the checkout / swap in progress
+function resetFlow(){
+  activeCameraIndex = null; activeSdIndex = null;
+  scannedUser       = null;
+  checkoutAction    = null;
+  selectedSdCard    = null;
+  selectedEvent     = null;
+  swapFromUser      = null;
+  swapToUser        = null;
 }
 
 /* ==================================================
@@ -564,22 +621,283 @@ function sendWeeklyReport(){
    ADMIN TOGGLE
 ================================================== */
 
+function logoutAdmin(){
+  isAdminMode   = false;
+  loggedInAdmin = null;
+  adminTicket   = null;
+
+  // the staff list leaves this device when the admin logs out
+  Object.keys(users).forEach(k => delete users[k]);
+  admins.length = 0;
+
+  if(settingsModal) hideModal(settingsModal);
+
+  adminToggle.src = "images/ui/admin_icon_off.png";
+  spinAdminIcon();
+
+  activeTab = "cameras";
+  refreshTabs();
+  updateAdminGlow();
+  render();
+}
+
 adminToggle.onclick = () => {
-  if(isAdminMode){
-    isAdminMode   = false;
-    loggedInAdmin = null;
+  if(isAdminMode){ logoutAdmin(); return; }
+  openScanModal("Admin Login");
+};
 
-    adminToggle.src = "images/ui/admin_icon_off.png";
-    spinAdminIcon();
+/* ==================================================
+   SIGN-IN
+   The server checks every ID. This device never
+   holds the staff list unless an admin is logged in.
+================================================== */
 
-    activeTab = "cameras";
-    refreshTabs();
-    updateAdminGlow();
-    render();
+async function identify(id){
+  let res;
+  try{
+    res = await fetch("/api/identify", {
+      method  : "POST",
+      headers : { "Content-Type":"application/json" },
+      body    : JSON.stringify({ id })
+    });
+  } catch(e){
+    const err = new Error("network"); err.code = "network"; throw err;
+  }
+
+  if(res.status === 429){ const err = new Error("rate");    err.code = "rate";    throw err; }
+  if(!res.ok){            const err = new Error("invalid"); err.code = "invalid"; throw err; }
+
+  const who  = await res.json();
+  userTicket = who.ticket;
+
+  if(saveWaiting){ saveWaiting = false; queueSave(); }
+  return who;
+}
+
+function sessionExpired(){
+  userTicket = null;
+  if(isAdminMode) logoutAdmin();
+  showToast("Session expired — please enter your ID again.");
+}
+
+// admins only: pull the staff list from the server
+async function loadStaff(){
+  if(!adminTicket) return;
+  try{
+    const res = await fetch("/api/staff", {
+      headers : { "X-Ticket": adminTicket },
+      cache   : "no-cache"
+    });
+    if(res.status === 401){ sessionExpired(); return; }
+    if(!res.ok) return;
+
+    const d = await res.json();
+    Object.keys(users).forEach(k => delete users[k]);
+    Object.assign(users, d.users || {});
+    admins.splice(0, admins.length, ...(d.admins || []));
+
+    if(activeTab === "staff") renderStaff();
+  } catch(err){
+    console.warn("Couldn't load the staff list", err);
+  }
+}
+
+/* ==================================================
+   NOTIFICATIONS (web push) + ADMIN SETTINGS
+   - admins: click the logo (while in the admin panel)
+   - everyone else: a button on the take-home request
+================================================== */
+
+const freedomLogo          = document.getElementById("freedomLogo");
+const settingsModal        = document.getElementById("settingsModal");
+const settingsWho          = document.getElementById("settingsWho");
+const settingsDeviceBtn    = document.getElementById("settingsDeviceBtn");
+const settingsDeviceStatus = document.getElementById("settingsDeviceStatus");
+const settingsCloseBtn     = document.getElementById("settingsCloseBtn");
+
+const prefChecks = [
+  ["requests",  document.getElementById("prefRequests")],
+  ["checkouts", document.getElementById("prefCheckouts")],
+  ["checkins",  document.getElementById("prefCheckins")],
+  ["swaps",     document.getElementById("prefSwaps")]
+];
+
+const takeHomeNotifyBtn    = document.getElementById("takeHomeNotifyBtn");
+const takeHomeNotifyStatus = document.getElementById("takeHomeNotifyStatus");
+
+function pushSupported(){
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+
+function urlBase64ToUint8Array(b64){
+  const pad = "=".repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+
+async function getPushSub(){
+  if(!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+// MUST be started straight from a button tap (iPhone rule)
+async function enablePush(ticket){
+  if(!pushSupported()) throw new Error("unsupported");
+  if(!ticket)          throw new Error("expired");
+
+  const perm = await Notification.requestPermission();
+  if(perm !== "granted") throw new Error("denied");
+
+  const reg = await navigator.serviceWorker.ready;
+  const { key } = await (await fetch("/api/push/key")).json();
+
+  let sub = await reg.pushManager.getSubscription();
+  if(!sub){
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly      : true,
+      applicationServerKey : urlBase64ToUint8Array(key)
+    });
+  }
+
+  const res = await fetch("/api/push/subscribe", {
+    method  : "POST",
+    headers : { "Content-Type":"application/json", "X-Ticket": ticket },
+    body    : JSON.stringify({ subscription: sub.toJSON() })
+  });
+  if(res.status === 401) throw new Error("expired");
+  if(!res.ok)            throw new Error("server");
+}
+
+async function disablePush(ticket){
+  const sub = await getPushSub();
+  if(!sub) return;
+  if(ticket){
+    await fetch("/api/push/unsubscribe", {
+      method  : "POST",
+      headers : { "Content-Type":"application/json", "X-Ticket": ticket },
+      body    : JSON.stringify({ endpoint: sub.endpoint })
+    }).catch(() => {});
+  }
+  await sub.unsubscribe();
+}
+
+function pushErrorText(err){
+  const m = err && err.message;
+  if(m === "unsupported") return "To get notifications, add this app to your Home Screen first (iPhone: Share, then Add to Home Screen) and open it from there.";
+  if(m === "denied")      return "Notifications are blocked. Turn them on for this app in your phone's settings.";
+  if(m === "expired")     return "Your session expired. Enter your ID again.";
+  return "Couldn't turn on notifications. Please try again.";
+}
+
+/* ---------- admin settings (click the logo) ---------- */
+
+async function refreshDeviceStatus(){
+  if(!settingsDeviceBtn) return;
+
+  if(!pushSupported()){
+    settingsDeviceStatus.textContent = "This device can't get notifications. On iPhone, add the app to your Home Screen and open it from there.";
+    settingsDeviceBtn.style.display  = "none";
     return;
   }
 
-  openScanModal("Admin Login");
+  settingsDeviceBtn.style.display = "";
+  let sub = null;
+  try{ sub = await getPushSub(); } catch(e){}
+
+  if(Notification.permission === "denied"){
+    settingsDeviceStatus.textContent = "Blocked in your phone's settings.";
+    settingsDeviceBtn.style.display  = "none";
+  } else if(sub && Notification.permission === "granted"){
+    settingsDeviceStatus.textContent = "On for this device";
+    settingsDeviceBtn.textContent    = "Turn off";
+    settingsDeviceBtn.dataset.state  = "on";
+  } else {
+    settingsDeviceStatus.textContent = "Off on this device";
+    settingsDeviceBtn.textContent    = "Turn on";
+    settingsDeviceBtn.dataset.state  = "off";
+  }
+}
+
+async function openSettings(){
+  if(!isAdminMode || !settingsModal) return;
+
+  settingsWho.textContent = `Signed in as ${loggedInAdmin}`;
+  showModal(settingsModal);
+  refreshDeviceStatus();
+
+  try{
+    const res = await fetch("/api/push/prefs", {
+      headers : { "X-Ticket": adminTicket },
+      cache   : "no-cache"
+    });
+    if(res.status === 401){ sessionExpired(); return; }
+    const { prefs } = await res.json();
+    prefChecks.forEach(([k, el]) => { if(el) el.checked = !!prefs[k]; });
+  } catch(err){
+    console.warn("Couldn't load notification settings", err);
+  }
+}
+
+async function savePrefs(){
+  if(!adminTicket) return;
+  const prefs = {};
+  prefChecks.forEach(([k, el]) => { if(el) prefs[k] = el.checked; });
+
+  try{
+    const res = await fetch("/api/push/prefs", {
+      method  : "PUT",
+      headers : { "Content-Type":"application/json", "X-Ticket": adminTicket },
+      body    : JSON.stringify({ prefs })
+    });
+    if(res.status === 401) sessionExpired();
+  } catch(err){
+    showToast("Couldn't save. Check your connection.");
+  }
+}
+
+// the logo only does something inside the admin panel
+if(freedomLogo) freedomLogo.onclick = () => { if(isAdminMode) openSettings(); };
+
+prefChecks.forEach(([k, el]) => { if(el) el.addEventListener("change", savePrefs); });
+
+if(settingsCloseBtn) settingsCloseBtn.onclick = () => hideModal(settingsModal);
+
+if(settingsDeviceBtn) settingsDeviceBtn.onclick = async () => {
+  const turningOff = settingsDeviceBtn.dataset.state === "on";
+  settingsDeviceBtn.disabled = true;
+  try{
+    if(turningOff) await disablePush(adminTicket);
+    else           await enablePush(adminTicket);
+  } catch(err){
+    showToast(pushErrorText(err));
+  }
+  settingsDeviceBtn.disabled = false;
+  refreshDeviceStatus();
+};
+
+/* ---------- everyone else: notify me about my take-home request ---------- */
+
+function resetTakeHomeNotify(){
+  if(!takeHomeNotifyBtn) return;
+  takeHomeNotifyBtn.disabled       = false;
+  takeHomeNotifyBtn.textContent    = "🔔 Notify me when this is decided";
+  takeHomeNotifyStatus.textContent = pushSupported()
+    ? ""
+    : "To get notifications, add this app to your Home Screen first.";
+}
+
+if(takeHomeNotifyBtn) takeHomeNotifyBtn.onclick = async () => {
+  takeHomeNotifyStatus.textContent = "";
+  takeHomeNotifyBtn.disabled = true;
+  try{
+    await enablePush(userTicket);
+    takeHomeNotifyBtn.textContent    = "✓ Notifications are on";
+    takeHomeNotifyStatus.textContent = "You'll get a notification when it's approved or denied.";
+  } catch(err){
+    takeHomeNotifyBtn.disabled       = false;
+    takeHomeNotifyStatus.textContent = pushErrorText(err);
+  }
 };
 
 /* ==================================================
@@ -610,6 +928,7 @@ function setActiveTab(index, name){
   refreshTabs();
   bounceTabIcon(index);
   render();
+  if(name === "staff") loadStaff();
 }
 
 tabIcons.forEach((icon, i) => {
@@ -873,13 +1192,15 @@ function renderCameras(){
       checkIn.textContent = "Check In";
       checkIn.onclick = e => {
         e.stopPropagation();
+        const sdBack = cam.sdCard ? ` [${cam.sdCard} returned]` : "";
+        releaseSdForCamera(cam);
         cam.status   = "in";
         cam.user     = "Available";
         cam.takeHome = false;
         requests = requests.filter(r => r.cameraIndex !== index);
         saveRequests();
         saveCameras();
-        addLog("Check In", cam.name);
+        addLog("Check In", cam.name + sdBack);
         render();
       };
 
@@ -910,10 +1231,27 @@ function renderCameras(){
           cam.status   = "out";
           cam.user     = req.userName;
           cam.takeHome = true;
+          cam.sdCard   = null;
+
+          let sdNote = "";
+          if(req.sdCard){
+            if(sdAvailableFor(req.sdCard, req.userName)){
+              cam.sdCard = req.sdCard;
+              markSdOut(req.sdCard, req.userName, req.event);
+              sdNote = ` [${req.sdCard}]`;
+            } else {
+              showToast(`${req.sdCard} is already out, so it was approved without it.`);
+            }
+          }
+
           requests = requests.filter(r => r.cameraIndex !== index);
           saveRequests();
           saveCameras();
-          addLog("Approved Take Home", `${cam.name} — ${req.userName}`);
+          addLog("Approved Take Home", `${cam.name} — ${req.userName}${sdNote}`, {
+            kind   : "approved",
+            user   : req.userName,
+            camera : cam.name
+          });
           render();
         };
 
@@ -1272,9 +1610,19 @@ cancelDeleteStaff.onclick = () => {
    — manual confirm button, no auto-submit
 ================================================== */
 
-function openScanModal(context){
-  scanCameraName.textContent = context === "Admin Login" ? "" : context;
-  scanTitle.textContent      = context === "Admin Login" ? "Admin Login" : "Enter Your ID Code";
+function openScanModal(context, purpose){
+  scanPurpose = context === "Admin Login" ? "admin" : (purpose || "item");
+
+  scanTitle.textContent =
+      scanPurpose === "admin" ? "Admin Login"
+    : scanPurpose === "swap"  ? "New Person's ID Code"
+    :                           "Enter Your ID Code";
+
+  scanCameraName.textContent =
+      scanPurpose === "admin" ? ""
+    : scanPurpose === "swap"  ? `Swapping ${context} from ${swapFromUser}`
+    :                           context;
+
   scanInput.value            = "";
   scanConfirmBtn.disabled       = true;
   scanConfirmBtn.style.opacity  = "0.4";
@@ -1296,22 +1644,49 @@ scanConfirmBtn.onclick = () => {
 
 scanCancelBtn.onclick = () => {
   hideModal(scanModal);
-  activeCameraIndex = null; activeSdIndex = null;
-  scannedUser       = null;
-  checkoutAction    = null;
+  resetFlow();
 };
 
-function handleScan(id){
+async function handleScan(id){
   hideModal(scanModal);
 
-  const name = users[id];
-  if(!name){ showModal(errorModal); return; }
+  let who;
+  try{
+    who = await identify(id);
+  } catch(err){
+    if(err.code === "rate"){
+      showToast("Too many wrong tries. Please wait a few minutes.");
+      resetFlow();
+    } else if(err.code === "network"){
+      showToast("Can't reach the server. Please try again.");
+      resetFlow();
+    } else {
+      showModal(errorModal);       // not a valid ID
+    }
+    return;
+  }
+
+  const name = who.name;
+
+  // swap path: this scan is the person RECEIVING the item
+  if(scanPurpose === "swap"){
+    if(name === swapFromUser){
+      showToast("That's the same person. Enter a different ID.");
+      openScanModal(activeItem().name, "swap");
+      return;
+    }
+    swapToUser     = name;
+    checkoutAction = "swap";
+    showConfirmModal();
+    return;
+  }
 
   scannedUser = name;
 
   // admin login path
-  if(scanTitle.textContent === "Admin Login"){
-    if(admins.includes(name)){
+  if(scanPurpose === "admin"){
+    if(who.isAdmin){
+      adminTicket   = who.ticket;
       isAdminMode   = true;
       loggedInAdmin = name;
 
@@ -1323,6 +1698,7 @@ function handleScan(id){
       triggerAdminPulse();
       addLog("Admin Login", name);
       render();
+      loadStaff();                 // fills the Staff tab
     } else {
       showModal(errorModal);
     }
@@ -1361,23 +1737,24 @@ function openChoiceModal(name){
   if(isAdminMode) return;
 
   if(cam.status === "out" && cam.user !== name){
-    // camera is checked out by someone else — block student
+    // checked out by someone else — block student
+    const holder = cam.user;
     hideModal(choiceModal);
-    activeCameraIndex = null; activeSdIndex = null;
-    scannedUser       = null;
-    checkoutAction    = null;
-    showOwnershipError(cam.user, itemLabel);
+    resetFlow();
+    showOwnershipError(holder, itemLabel);
     return;
   }
 
   if(cam.status === "out" && cam.user === name){
-    // their own camera — show check in only
+    // their own item — check in, or hand it over to someone else
     choiceCheckIn.style.display  = "block";
     choiceCheckOut.style.display = "none";
+    if(choiceSwap) choiceSwap.style.display = "block";
   } else {
-    // camera is available — show check out only
+    // available — check out only
     choiceCheckIn.style.display  = "none";
     choiceCheckOut.style.display = "block";
+    if(choiceSwap) choiceSwap.style.display = "none";
   }
 
   showModal(choiceModal);
@@ -1395,11 +1772,15 @@ choiceCheckOut.onclick = () => {
   startCheckoutSteps();
 };
 
+if(choiceSwap) choiceSwap.onclick = () => {
+  swapFromUser = scannedUser;
+  hideModal(choiceModal);
+  openScanModal(activeItem().name, "swap");   // asks for the new person's ID
+};
+
 choiceCancel.onclick = () => {
   hideModal(choiceModal);
-  activeCameraIndex = null; activeSdIndex = null;
-  scannedUser       = null;
-  checkoutAction    = null;
+  resetFlow();
 };
 
 /* ==================================================
@@ -1409,11 +1790,20 @@ choiceCancel.onclick = () => {
 function openSdModal(){
   selectedSdCard = null;
 
-  // wire up the SD card buttons dynamically
-  const sdButtons = document.querySelectorAll(".sd-btn");
-  sdButtons.forEach(btn => {
+  // wire up the SD card buttons; cards that are already out are greyed out
+  document.querySelectorAll(".sd-btn").forEach(btn => {
+    const sdName = btn.dataset.sd;
+    const ok     = sdAvailableFor(sdName, scannedUser);
+    const sd     = findSd(sdName);
+
+    btn.disabled  = !ok;
+    btn.innerHTML = ok
+      ? esc(sdName)
+      : `${esc(sdName)}<small>With ${esc(sd?.user)}</small>`;
+
     btn.onclick = () => {
-      selectedSdCard = btn.dataset.sd;
+      if(btn.disabled) return;
+      selectedSdCard = sdName;
       hideModal(sdModal);
       openEventModal();   // go to event selection next
     };
@@ -1497,10 +1887,7 @@ eventCancelBtn.onclick = () => {
   if(activeSdIndex !== null){
     // SD card checkout: students go back to the choice screen, admins just close
     if(isAdminMode){
-      activeSdIndex  = null;
-      scannedUser    = null;
-      checkoutAction = null;
-      selectedEvent  = null;
+      resetFlow();
     } else {
       openChoiceModal(scannedUser);
     }
@@ -1522,7 +1909,10 @@ function showConfirmModal(){
   confirmImage.classList.toggle("confirm-image-sd", isSd);
   confirmCamera.textContent = cam.name;
 
-  if(checkoutAction === "out"){
+  if(checkoutAction === "swap"){
+    const swapSd = (!isSd && cam.sdCard) ? ` • ${cam.sdCard}` : "";
+    confirmUser.textContent = `Swap from ${swapFromUser} to ${swapToUser}${swapSd}`;
+  } else if(checkoutAction === "out"){
     const sdPart    = (!isSd && selectedSdCard) ? ` • ${selectedSdCard}` : "";
     const evPart    = selectedEvent  ? ` • ${selectedEvent}`  : "";
     confirmUser.textContent = `Check out to ${scannedUser}${sdPart}${evPart}`;
@@ -1545,14 +1935,11 @@ takeHomeBtn.onclick = () => {
 
 confirmNo.onclick = () => {
   hideModal(confirmModal);
-  activeCameraIndex = null; activeSdIndex = null;
-  scannedUser       = null;
-  checkoutAction    = null;
-  selectedSdCard    = null;
-  selectedEvent     = null;
+  resetFlow();
 };
 
 function doCheckout(takeHome){
+  if(checkoutAction === "swap"){ doSwap(); return; }
   if(activeSdIndex !== null){ doSdCheckout(); return; }
 
   const cam = cameras[activeCameraIndex];
@@ -1562,6 +1949,7 @@ function doCheckout(takeHome){
     cam.user     = scannedUser;
     cam.takeHome = takeHome;
     cam.sdCard   = selectedSdCard || null;
+    if(selectedSdCard) markSdOut(selectedSdCard, scannedUser, selectedEvent);   // shows in SD tab
     const sdLog  = selectedSdCard ? ` [${selectedSdCard}]` : "";
     const evLog  = selectedEvent  ? ` [${selectedEvent}]`  : "";
     addLog(
@@ -1569,21 +1957,62 @@ function doCheckout(takeHome){
       `${cam.name} — ${scannedUser}${sdLog}${evLog}`
     );
   } else {
+    const sdBack = cam.sdCard ? ` [${cam.sdCard} returned]` : "";
+    releaseSdForCamera(cam);                 // frees the SD card in the SD tab
     cam.status   = "in";
     cam.user     = "Available";
     cam.takeHome = false;
     cam.sdCard   = null;
-    addLog("Check In", `${cam.name} — ${scannedUser}`);
+    addLog("Check In", `${cam.name} — ${scannedUser}${sdBack}`);
   }
 
   saveCameras();
   hideModal(confirmModal);
-  activeCameraIndex = null; activeSdIndex = null;
-  scannedUser       = null;
-  checkoutAction    = null;
-  selectedSdCard    = null;
-  selectedEvent     = null;
+  resetFlow();
   render();
+}
+
+// hand a checked-out camera (or SD card) from one person to another
+function doSwap(){
+  const item = activeItem();
+  const isSd = activeSdIndex !== null;
+  const from = swapFromUser;
+  const to   = swapToUser;
+
+  // make sure nothing changed while the swap was in progress
+  if(!item || !to || item.status !== "out" || item.user !== from){
+    hideModal(confirmModal);
+    resetFlow();
+    render();
+    showToast("Swap cancelled — it changed in the meantime. Please try again.");
+    return;
+  }
+
+  const itemName = item.name;
+  item.user = to;
+
+  if(isSd){
+    saveSdCards();
+    addLog("SD Card Swap", `${itemName} — ${from} → ${to}` + (item.event ? ` [${item.event}]` : ""));
+  } else {
+    item.takeHome = false;   // take-home approval was for the first person
+    let sdLog = "";
+    if(item.sdCard){
+      const sd = findSd(item.sdCard);
+      if(sd && sd.status === "out" && sd.user === from){
+        sd.user = to;
+        saveSdCards();
+      }
+      sdLog = ` [${item.sdCard}]`;
+    }
+    saveCameras();
+    addLog("Swap", `${itemName} — ${from} → ${to}${sdLog}`);
+  }
+
+  hideModal(confirmModal);
+  resetFlow();
+  render();
+  showToast(`${itemName} swapped to ${to}`);
 }
 
 /* ==================================================
@@ -1594,6 +2023,7 @@ function openTakeHomeModal(){
   takeHomeReasonInput.value       = "";
   takeHomeSubmitBtn.disabled      = true;
   takeHomeSubmitBtn.style.opacity = "0.4";
+  resetTakeHomeNotify();
   showModal(takeHomeModal);
   takeHomeReasonInput.focus();
 }
@@ -1616,6 +2046,8 @@ takeHomeSubmitBtn.onclick = () => {
     cameraName  : cam.name,
     userName    : scannedUser,
     reason,
+    sdCard      : selectedSdCard || null,
+    event       : selectedEvent  || null,
     time        : new Date().toLocaleString()
   });
 
@@ -1623,11 +2055,7 @@ takeHomeSubmitBtn.onclick = () => {
   addLog("Take-Home Requested", `${cam.name} — ${scannedUser}: "${reason}"`);
 
   hideModal(takeHomeModal);
-  activeCameraIndex = null; activeSdIndex = null;
-  scannedUser       = null;
-  checkoutAction    = null;
-  selectedSdCard    = null;
-  selectedEvent     = null;
+  resetFlow();
 
   render();
   showToast(`Take-home request sent for ${cam.name}`);
@@ -1659,7 +2087,12 @@ denySubmitBtn.onclick = () => {
 
   requests = requests.filter(r => r.cameraIndex !== denyingRequestIndex);
   saveRequests();
-  addLog("Denied Take Home", detail);
+  addLog("Denied Take Home", detail, {
+    kind   : "denied",
+    user   : req?.userName || null,
+    camera : cameras[denyingRequestIndex].name,
+    reason
+  });
   hideModal(denyModal);
   denyingRequestIndex = null;
   render();
@@ -1707,7 +2140,7 @@ const ownershipMsg    = document.getElementById("ownershipMsg");
 const ownershipOk     = document.getElementById("ownershipOk");
 
 function showOwnershipError(ownerName, itemLabel = "camera"){
-  ownershipMsg.textContent = `This ${itemLabel} was checked out by ${ownerName}. Only an admin can check it in.`;
+  ownershipMsg.textContent = `This ${itemLabel} was checked out by ${ownerName}. Only an admin can check it in, or ${ownerName} can swap it to you.`;
   showModal(ownershipModal);
 }
 
@@ -1717,7 +2150,7 @@ ownershipOk.onclick = () => hideModal(ownershipModal);
    ERROR MODAL
 ================================================== */
 
-errorOk.onclick = () => hideModal(errorModal);
+errorOk.onclick = () => { hideModal(errorModal); resetFlow(); };
 
 /* ==================================================
    CAMERA MODAL
@@ -1813,6 +2246,7 @@ function openDeleteCamera(index){
 confirmDeleteCamera.onclick = () => {
   if(deletingCameraIndex === null) return;
   const name = cameras[deletingCameraIndex].name;
+  releaseSdForCamera(cameras[deletingCameraIndex]);
   cameras.splice(deletingCameraIndex, 1);
   requests = requests.filter(r => r.cameraIndex !== deletingCameraIndex);
   saveCameras(); saveRequests();
@@ -1972,12 +2406,7 @@ function doSdCheckout(){
 
   saveSdCards();
   hideModal(confirmModal);
-  activeSdIndex     = null;
-  activeCameraIndex = null;
-  scannedUser       = null;
-  checkoutAction    = null;
-  selectedSdCard    = null;
-  selectedEvent     = null;
+  resetFlow();
   render();
 }
 
@@ -1987,7 +2416,7 @@ function doSdCheckout(){
    Also bump the ?v= numbers in index.html to match.
 ================================================== */
 
-const APP_VERSION = "2.9.0";
+const APP_VERSION = "3.0.0";
 
 /* ==================================================
    DATA MIGRATION
@@ -1998,17 +2427,24 @@ const APP_VERSION = "2.9.0";
 function migrateData(){
   let changed = false;
 
-  Object.keys(users).forEach(id => {
-    if(users[id] === "Josh Wepking — Lead Developer"){
-      users[id] = "Josh Wepking"; changed = true;
-    }
-  });
-
   cameras.forEach(cam => {
     if(cam.requestsAllowed === undefined){ cam.requestsAllowed = true;  changed = true; }
     if(cam.takeHome        === undefined){ cam.takeHome        = false; changed = true; }
     if(cam.disabled        === undefined){ cam.disabled        = false; changed = true; }
     if(cam.sdCard          === undefined){ cam.sdCard          = null;  changed = true; }
+  });
+
+  // one-time fix: cameras that are out with an SD card should show that card as out too
+  cameras.forEach(cam => {
+    if(cam.status === "out" && cam.sdCard){
+      const sd = findSd(cam.sdCard);
+      if(sd && sd.status === "in"){
+        sd.status = "out";
+        sd.user   = cam.user;
+        sd.event  = null;
+        changed   = true;
+      }
+    }
   });
 
   if(changed) queueSave();
