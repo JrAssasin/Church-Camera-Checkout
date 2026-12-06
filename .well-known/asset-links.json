@@ -1,12 +1,3 @@
-
-<html>
-    <body>
-        <script>
-            window.location = "https://docs.pwabuilder.com/#/builder/android?id=publish";
-        </script>
-    </body>
-</html>
-
 [{
       "relation": ["delegate_permission/common.handle_all_urls"],
       "target": {
@@ -15,14 +6,3 @@
         "sha256_cert_fingerprints": ["AD:31:04:C5:13:90:79:E7:E7:ED:22:60:FB:31:30:9F:38:38:2F:D4:B5:AF:89:EB:3A:48:E8:CB:0D:4D:DA:E5"]
       }
     }]
-
-Keep this file and signing.keystore in a safe place. You'll need these files if you want to upload future versions of your PWA to the Google Play Store.
-
-Key store file: signing.keystore
-Key store password: 00LDZBT6ig6R
-Key alias: my-key-alias
-Key password: 00LDZBT6ig6R
-Signer's full name: Camera Checkout Admin
-Signer's organization: Freedom Camera Checkout
-Signer's organizational unit: Engineering
-Signer's country code: US
