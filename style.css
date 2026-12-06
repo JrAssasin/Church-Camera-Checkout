@@ -1618,3 +1618,46 @@ button:disabled {
   padding: 18px;
   object-fit: contain;
 }
+/* =========================================
+   LAYOUT FIX (v2.9.1)
+   Cards keep their full size; the grid scrolls.
+========================================= */
+
+.camera-grid{
+  grid-auto-rows: max-content;      /* each row is as tall as its tallest card */
+  padding-bottom: 48px;             /* breathing room at the bottom of the scroll */
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* columns can't be forced wider than the screen by their content */
+@media (orientation:landscape){
+  .camera-grid{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (orientation:portrait){
+  .camera-grid{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width:900px){
+  .camera-grid{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width:600px){
+  .camera-grid{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* nothing inside a card is allowed to squash */
+.camera-card,
+.staff-card,
+.log-card{
+  flex-shrink: 0;
+}
+
+.camera-card > *,
+.staff-card > *,
+.admin-camera-controls > *{
+  flex-shrink: 0;
+}
+
+.camera-image{
+  flex-shrink: 0;
+  aspect-ratio: 1 / 1;
+}
