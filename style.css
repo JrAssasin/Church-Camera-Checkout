@@ -1694,3 +1694,28 @@ button:disabled {
   border-color:#e0e0e0;
   transform:none;
 }
+
+/* v3.0.0 — settings + notifications */
+body:not(.admin-active) .sidebar-logo{ cursor:default; }
+body.admin-active .sidebar-logo{ cursor:pointer; transition:transform .15s ease; }
+body.admin-active .sidebar-logo:hover{ transform:scale(1.06); }
+
+.settings-row{
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  text-align:left; background:#f6f6f6; border-radius:16px;
+  padding:14px 16px; margin:16px 0 8px;
+}
+.settings-sub{ font-size:.8rem; color:#777; margin-top:4px; }
+.settings-btn, .notify-btn{
+  border:none; border-radius:12px; font-weight:700; cursor:pointer;
+  background:#e8f0ff; color:#1a52d9; padding:0 16px; height:42px; flex-shrink:0;
+}
+.notify-btn{ width:100%; }
+.settings-btn:disabled, .notify-btn:disabled{ opacity:.6; cursor:not-allowed; }
+.settings-section{ text-align:left; font-weight:700; font-size:.85rem; color:#444; margin:18px 0 6px; }
+.settings-toggle{
+  display:flex; align-items:center; gap:12px; padding:12px 4px;
+  border-bottom:1px solid #eee; text-align:left; font-weight:600; cursor:pointer;
+}
+.settings-toggle input{ width:20px; height:20px; cursor:pointer; }
+#settingsCloseBtn{ background:#111; color:#fff; }
