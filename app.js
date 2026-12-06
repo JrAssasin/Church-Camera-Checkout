@@ -1,6 +1,6 @@
 /* ==================================================
    FREEDOM CAMERA CHECKOUT SYSTEM
-   app.js — v2.8.0
+   app.js — v2.9.0
 ================================================== */
 
 /* =========================
@@ -13,6 +13,15 @@ const EMAILJS_SERVICE  = "church_camera_checkout";
 const EMAILJS_TEMPLATE = "template_smvy5ke";
 const EMAILJS_KEY      = "sZhw_cHce5gUgLWRb";
 const REPORT_EMAIL     = "Cheyenne.westlake@gmail.com";
+
+/* =========================
+   SAFE TEXT HELPER
+   Anything typed by a person that gets placed into
+   innerHTML goes through esc() first.
+========================= */
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 
 /* =========================
    GLOBAL STATE
@@ -65,7 +74,7 @@ const defaultCameras = [
   { name:"Sony A7",              status:"in", user:"Available", image:"images/cameras/sony_a7.png",             disabled:false, takeHome:false, requestsAllowed:true },
   { name:"Canon Backup",         status:"in", user:"Available", image:"images/cameras/no_camera.png",           disabled:false, takeHome:false, requestsAllowed:true },
   { name:"Spare Camera",         status:"in", user:"Available", image:"images/cameras/no_camera.png",           disabled:false, takeHome:false, requestsAllowed:true },
-  { name:"Personal Camera",       status:"in", user:"Available", image:"images/cameras/no_camera.png",           disabled:false, takeHome:false, requestsAllowed:true }
+  { name:"Personal Camera",      status:"in", user:"Available", image:"images/cameras/no_camera.png",           disabled:false, takeHome:false, requestsAllowed:true }
 ];
 
 const defaultUsers = {
@@ -102,6 +111,8 @@ const roles = {
 
 /* =========================
    LOAD STORAGE
+   (starting values only — the server copy
+   replaces these as soon as the app boots)
 ========================= */
 
 const cameras =
@@ -126,16 +137,17 @@ let events =
     "Special Event"
   ];
 
-/* =========================
-   SAVE HELPERS
-========================= */
-
 // SD cards — checked out separately from cameras
 const defaultSdCards = ["SD Card 1","SD Card 2","SD Card 3","SD Card 4","SD Card 5","Personal"]
   .map(name => ({ name, status:"in", user:"Available", event:null }));
 
 const sdCards =
   JSON.parse(localStorage.getItem(LS.SDCARDS)) || structuredClone(defaultSdCards);
+
+/* =========================
+   SAVE HELPERS
+   Every save goes to the server.
+========================= */
 
 function saveSdCards()  { queueSave(); }
 function saveCameras()  { queueSave(); }
@@ -215,7 +227,9 @@ async function pushState(){
   if(saveAgain){ saveAgain = false; pushState(); }
 }
 
-// check for changes from other devices every 5 seconds
+// check for changes from other devices every 5 seconds.
+// Only asks for the tiny revision number first, and downloads
+// the full data only when something actually changed.
 async function pollServer(){
   if(saving || saveTimer) return;
   if(document.querySelector(".modal:not(.hidden)")) return;      // mid-checkout
@@ -224,10 +238,15 @@ async function pollServer(){
   if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
   try{
+    const r = await fetch("/api/rev", { cache:"no-cache" });
+    if(!r.ok) return;
+    const { rev } = await r.json();
+    if(rev === serverRev) return;          // nothing new
+
     const res = await fetch("/api/state", { cache:"no-cache" });
     if(!res.ok) return;
     const s = await res.json();
-    if(s.data && s.rev !== serverRev){
+    if(s.data){
       applyServerState(s);
       render();
     }
@@ -251,7 +270,7 @@ function addLog(action, detail){
     detail,
     admin : displayName
   });
-     if(logs.length > 2000) logs.length = 2000;
+  if(logs.length > 2000) logs.length = 2000;
   saveLogs();
 }
 
@@ -352,7 +371,6 @@ const cancelDeleteStaff  = document.getElementById("cancelDeleteStaff");
 const staffConfirmModal  = document.getElementById("staffConfirmModal");
 const staffConfirmName   = document.getElementById("staffConfirmName");
 const staffConfirmId     = document.getElementById("staffConfirmId");
-const staffRegenerate    = document.getElementById("staffRegenerate");
 const staffConfirmYes    = document.getElementById("staffConfirmYes");
 const staffConfirmCancel = document.getElementById("staffConfirmCancel");
 
@@ -488,12 +506,11 @@ function startClock(){
 ================================================== */
 
 function checkWeeklyReport(){
-  const lastSent = localStorage.getItem(LS.LAST_REPORT);
   const now      = Date.now();
   const oneWeek  = 7 * 24 * 60 * 60 * 1000;
 
   // send if never sent before, or it's been 7+ days
-    if(!lastReport || (now - lastReport) >= oneWeek){
+  if(!lastReport || (now - lastReport) >= oneWeek){
     sendWeeklyReport();
   }
 }
@@ -693,7 +710,7 @@ function renderCameras(){
         padding:5px 12px;font-size:.85rem;font-weight:600;
       `;
       tag.innerHTML = `
-        <span>${ev}</span>
+        <span>${esc(ev)}</span>
         <button data-i="${i}" style="
           background:none;border:none;cursor:pointer;
           font-size:1rem;color:#999;line-height:1;padding:0;
@@ -775,9 +792,9 @@ function renderCameras(){
         ${dragHandleHTML}
       </div>
       <div class="camera-status ${cam.status === "in" ? "status-in" : "status-out"}">
-        ${statusLabel}
+        ${esc(statusLabel)}
       </div>
-      <div class="camera-footer">${cam.name}</div>
+      <div class="camera-footer">${esc(cam.name)}</div>
     `;
 
     if(!isAdminMode){
@@ -881,8 +898,8 @@ function renderCameras(){
         const reqRow = document.createElement("div");
         reqRow.className = "request-row";
         reqRow.innerHTML = `
-          <div class="request-label">📋 <strong>${req.userName}</strong> wants to take home</div>
-          ${req.reason ? `<div class="request-reason">"${req.reason}"</div>` : ""}
+          <div class="request-label">📋 <strong>${esc(req.userName)}</strong> wants to take home</div>
+          ${req.reason ? `<div class="request-reason">"${esc(req.reason)}"</div>` : ""}
         `;
 
         const acceptBtn = document.createElement("button");
@@ -1025,9 +1042,9 @@ function renderLogs(){
     const card = document.createElement("div");
     card.className = "log-card fade-in";
     card.innerHTML = `
-      <div class="log-title">${log.action}</div>
-      <div class="log-detail">${log.detail}</div>
-      <div class="log-footer">${log.time} — ${log.admin}</div>
+      <div class="log-title">${esc(log.action)}</div>
+      <div class="log-detail">${esc(log.detail)}</div>
+      <div class="log-footer">${esc(log.time)} — ${esc(log.admin)}</div>
     `;
     grid.appendChild(card);
   });
@@ -1038,6 +1055,8 @@ document.getElementById("logSearchInput")
 document.getElementById("logTypeFilter")
   ?.addEventListener("change", () => { if(activeTab === "logs") renderLogs(); });
 document.getElementById("logDateFilter")
+  ?.addEventListener("change", () => { if(activeTab === "logs") renderLogs(); });
+document.getElementById("logEventFilter")
   ?.addEventListener("change", () => { if(activeTab === "logs") renderLogs(); });
 
 document.getElementById("exportLogsBtn")
@@ -1075,7 +1094,7 @@ function renderStaff(){
 
     let badgeHTML = "";
     if(roleTitle){
-      badgeHTML = `<div class="staff-admin-badge staff-role-badge">${roleTitle}</div>`;
+      badgeHTML = `<div class="staff-admin-badge staff-role-badge">${esc(roleTitle)}</div>`;
     } else if(isAdminUser){
       badgeHTML = `<div class="staff-admin-badge">Admin</div>`;
     }
@@ -1083,8 +1102,8 @@ function renderStaff(){
     const card = document.createElement("div");
     card.className = "staff-card fade-in";
     card.innerHTML = `
-      <div class="staff-name">${name}</div>
-      <div class="staff-id">${id}</div>
+      <div class="staff-name">${esc(name)}</div>
+      <div class="staff-id">${esc(id)}</div>
       ${badgeHTML}
       <div class="staff-controls">
         <button class="staff-edit">Edit</button>
@@ -1194,8 +1213,6 @@ saveStaffBtn.onclick = () => {
 };
 
 cancelStaffBtn.onclick = () => hideModal(staffEditModal);
-
-// staffRegenerate removed — ID is now typed in the add form directly
 
 // randomize button inside the add staff modal
 document.getElementById("staffIdRandomBtn")?.addEventListener("click", () => {
@@ -1975,8 +1992,7 @@ const APP_VERSION = "2.9.0";
 /* ==================================================
    DATA MIGRATION
    Runs on every boot. Safely adds any missing fields
-   to existing localStorage data so old saves never
-   crash the new code.
+   to existing data so old saves never crash new code.
 ================================================== */
 
 function migrateData(){
@@ -2027,4 +2043,5 @@ async function boot(){
 }
 
 boot();
+
 if("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
