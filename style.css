@@ -1661,3 +1661,36 @@ button:disabled {
   flex-shrink: 0;
   aspect-ratio: 1 / 1;
 }
+
+/* =========================================
+   SWAP + SD AVAILABILITY (v2.10.0)
+========================================= */
+
+.choice-swap{
+  background:#fff4d9;
+  color:#8f6700;
+}
+
+.sd-btn{
+  line-height:1.15;
+  padding:4px;
+}
+
+.sd-btn small{
+  display:block;
+  font-size:.7rem;
+  font-weight:600;
+  opacity:.8;
+}
+
+.sd-btn:disabled{
+  opacity:.45;
+  cursor:not-allowed;
+}
+
+.sd-btn:disabled:hover{
+  background:#f8f8f8;
+  color:#111;
+  border-color:#e0e0e0;
+  transform:none;
+}
