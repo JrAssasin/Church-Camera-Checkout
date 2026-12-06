@@ -1,24 +1,26 @@
 {
+  "id": "/",
   "name": "Freedom Camera Checkout",
   "short_name": "Camera Checkout",
   "description": "Camera checkout system for Freedom media department",
-  "start_url": "./index.html",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#000000",
   "theme_color": "#000000",
   "icons": [
     {
-      "src": "images/icons/Freedom_Camera_Control.png",
+      "src": "images/icons/Freedom_Camera_Control_192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "images/icons/Freedom_Camera_Control.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }
