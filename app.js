@@ -785,7 +785,7 @@ async function disablePush(ticket){
 function pushErrorText(err){
   const m = err && err.message;
   if(m === "unsupported") return "To get notifications, add this app to your Home Screen first (iPhone: Share, then Add to Home Screen) and open it from there.";
-  if(m === "denied")      return "Notifications are blocked. Turn them on for this app in your phone's settings.";
+    if(m === "denied")      return "Notifications are blocked for this app. In Chrome, go to Settings, Site settings, Notifications and allow this site, or reinstall the app."; in your phone's settings.";
   if(m === "expired")     return "Your session expired. Enter your ID again.";
   return "Couldn't turn on notifications. Please try again.";
 }
