@@ -1719,3 +1719,13 @@ body.admin-active .sidebar-logo:hover{ transform:scale(1.06); }
 }
 .settings-toggle input{ width:20px; height:20px; cursor:pointer; }
 #settingsCloseBtn{ background:#111; color:#fff; }
+
+#toastNotif{
+  max-width: min(90vw, 420px);
+  width: max-content;
+  text-align: center;
+  white-space: normal;
+  line-height: 1.35;
+  border-radius: 18px !important;
+  padding: 12px 20px !important;
+}
