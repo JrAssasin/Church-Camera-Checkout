@@ -17,11 +17,12 @@ self.addEventListener("push", event => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(data.title || "Camera Checkout", {
-      body  : data.body || "",
-      icon  : "/images/icons/icon-192.png",
-      badge : "/images/icons/icon-192.png",
-      data  : { url: data.url || "/" }
+        self.registration.showNotification(data.title || "Camera Checkout", {
+      body      : data.body || "",
+      icon      : "/images/icons/icon-192.png",
+      badge     : "/images/icons/badge-96.png",
+      timestamp : Date.now(),
+      data      : { url: data.url || "/" }
     })
   );
 });
