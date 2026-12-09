@@ -1,18 +1,7 @@
 /* ==================================================
    FREEDOM CAMERA CHECKOUT SYSTEM
-   app.js — v3.0.0
+   app.js — v3.2.0
 ================================================== */
-
-/* =========================
-   EMAIL CONFIG
-   Change REPORT_EMAIL to update where weekly
-   reports are sent. No UI change needed.
-========================= */
-
-const EMAILJS_SERVICE  = "church_camera_checkout";
-const EMAILJS_TEMPLATE = "template_smvy5ke";
-const EMAILJS_KEY      = "sZhw_cHce5gUgLWRb";
-const REPORT_EMAIL     = "Cheyenne.westlake@gmail.com";
 
 /* =========================
    SAFE TEXT HELPER
@@ -58,6 +47,11 @@ let scanPurpose    = "item"; // "admin" | "item" | "swap"
 let adminTicket = null;      // set while an admin is logged in
 let userTicket  = null;      // set after anyone enters a valid ID
 let saveWaiting = false;     // a change is waiting for someone to sign in
+
+// log files (Logs tab)
+let logView     = null;                              // null = the list of files; otherwise { id, title, logs }
+let archiveInfo = { weeks: [], currentSince: 0 };    // weekly files saved by the server
+let pendingWeek = new URLSearchParams(location.search).get("week");   // set when a notification was tapped
 
 /* =========================
    STORAGE KEYS
@@ -165,10 +159,9 @@ let serverRev   = 0;
 let saving      = false;
 let saveAgain   = false;
 let saveTimer   = null;
-let lastReport  = Number(localStorage.getItem(LS.LAST_REPORT)) || 0;
 
 function snapshot(){
-  return { cameras, logs, requests, events, sdCards, lastReport };
+  return { cameras, logs, requests, events, sdCards };
 }
 
 function applyServerState(s){
@@ -182,7 +175,6 @@ function applyServerState(s){
   logs     = d.logs     || [];
   requests = d.requests || [];
   events   = d.events   || events;
-  if(d.lastReport) lastReport = d.lastReport;
 }
 
 function queueSave(){
@@ -266,6 +258,7 @@ function addLog(action, detail, meta){
     : "System";
 
   const entry = {
+    ts    : Date.now(),
     time  : new Date().toLocaleString(),
     action,
     detail,
@@ -559,65 +552,6 @@ function startClock(){
 }
 
 /* ==================================================
-   WEEKLY EMAIL REPORT
-================================================== */
-
-function checkWeeklyReport(){
-  const now      = Date.now();
-  const oneWeek  = 7 * 24 * 60 * 60 * 1000;
-
-  // send if never sent before, or it's been 7+ days
-  if(!lastReport || (now - lastReport) >= oneWeek){
-    sendWeeklyReport();
-  }
-}
-
-function sendWeeklyReport(){
-  // gather last 7 days of logs
-  const oneWeek  = 7 * 24 * 60 * 60 * 1000;
-  const cutoff   = Date.now() - oneWeek;
-
-  const weekLogs = logs.filter(l => {
-    return new Date(l.time).getTime() >= cutoff;
-  });
-
-  if(weekLogs.length === 0){
-    // nothing to report — still update timestamp so we don't check every load
-    lastReport = Date.now(); queueSave();
-    return;
-  }
-
-  const weekStr = new Date().toLocaleDateString([], {
-    weekday : "long",
-    year    : "numeric",
-    month   : "long",
-    day     : "numeric"
-  });
-
-  const logText = weekLogs.map(l =>
-    `[${l.time}] ${l.action} — ${l.detail} (${l.admin})`
-  ).join("\n");
-
-  // load EmailJS SDK dynamically
-  const script = document.createElement("script");
-  script.src = "https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js";
-  script.onload = () => {
-    emailjs.init(EMAILJS_KEY);
-    emailjs.send(EMAILJS_SERVICE, EMAILJS_TEMPLATE, {
-      to_email : REPORT_EMAIL,
-      week     : weekStr,
-      logs     : logText
-    }).then(() => {
-      lastReport = Date.now(); queueSave();
-      console.log("Weekly report sent.");
-    }).catch(err => {
-      console.error("Email failed:", err);
-    });
-  };
-  document.head.appendChild(script);
-}
-
-/* ==================================================
    ADMIN TOGGLE
 ================================================== */
 
@@ -625,6 +559,9 @@ function logoutAdmin(){
   isAdminMode   = false;
   loggedInAdmin = null;
   adminTicket   = null;
+
+  logView     = null;
+  archiveInfo = { weeks: [], currentSince: 0 };
 
   // the staff list leaves this device when the admin logs out
   Object.keys(users).forEach(k => delete users[k]);
@@ -719,7 +656,8 @@ const prefChecks = [
   ["requests",  document.getElementById("prefRequests")],
   ["checkouts", document.getElementById("prefCheckouts")],
   ["checkins",  document.getElementById("prefCheckins")],
-  ["swaps",     document.getElementById("prefSwaps")]
+  ["swaps",     document.getElementById("prefSwaps")],
+  ["weekly",    document.getElementById("prefWeekly")]
 ];
 
 const takeHomeNotifyBtn    = document.getElementById("takeHomeNotifyBtn");
@@ -929,6 +867,7 @@ function setActiveTab(index, name){
   bounceTabIcon(index);
   render();
   if(name === "staff") loadStaff();
+  if(name === "logs"){ logView = null; render(); loadArchives(); }
 }
 
 tabIcons.forEach((icon, i) => {
@@ -941,7 +880,7 @@ tabIcons.forEach((icon, i) => {
 
 function render(){
   cameraToolbar.classList.toggle("hidden", activeTab !== "cameras");
-  logFilters.classList.toggle("hidden",    activeTab !== "logs");
+  logFilters.classList.toggle("hidden",    activeTab !== "logs" || !logView);
   staffToolbar.classList.toggle("hidden",  activeTab !== "staff");
 
   if(activeTab === "cameras") renderCameras();
@@ -1339,7 +1278,99 @@ document.getElementById("cameraSortSelect")
    RENDER — LOGS
 ================================================== */
 
+function logTs(l){
+  if(typeof l.ts === "number") return l.ts;
+  const t = Date.parse(l.time);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+// the logs of the file that is open right now
+function currentLogSource(){
+  if(!logView)                  return logs;
+  if(logView.id === "all")      return logs;
+  if(logView.id === "current")  return logs.filter(l => logTs(l) > (archiveInfo.currentSince || 0));
+  return logView.logs || [];
+}
+
+// ask the server which weekly files exist
+async function loadArchives(){
+  if(!adminTicket) return;
+  try{
+    const res = await fetch("/api/archives", { headers:{ "X-Ticket": adminTicket }, cache:"no-cache" });
+    if(res.status === 401){ sessionExpired(); return; }
+    if(!res.ok) return;
+    archiveInfo = await res.json();
+    if(activeTab === "logs" && !logView) render();
+  } catch(err){
+    console.warn("Couldn't load the weekly files", err);
+  }
+}
+
+async function openLogFile(id){
+  if(id === "all"){
+    logView = { id, title:"All logs" };
+  } else if(id === "current"){
+    logView = { id, title:"This week so far" };
+  } else {
+    try{
+      const res = await fetch(`/api/archives/${encodeURIComponent(id)}`, { headers:{ "X-Ticket": adminTicket }, cache:"no-cache" });
+      if(res.status === 401){ sessionExpired(); return; }
+      if(!res.ok){ showToast("Couldn't open that file."); return; }
+      const a = await res.json();
+      logView = { id, title:a.label, logs:a.logs || [] };
+    } catch(err){
+      showToast("Can't reach the server.");
+      return;
+    }
+  }
+  render();
+}
+
+// came here from the weekly notification
+async function openPendingWeek(){
+  if(!pendingWeek || !isAdminMode) return;
+  const id = pendingWeek;
+  pendingWeek = null;
+  setActiveTab(TABS.findIndex(t => t.name === "logs"), "logs");
+  await openLogFile(id);
+  if(location.search) history.replaceState(null, "", location.pathname);
+}
+
+// the list of log files (like folders)
+function renderLogFiles(){
+  grid.innerHTML = "";
+
+  const sinceCount = logs.filter(l => logTs(l) > (archiveInfo.currentSince || 0)).length;
+
+  const files = [
+    { id:"all",     icon:"📚", title:"All logs",         sub:`${logs.length} entries` },
+    { id:"current", icon:"🗓️", title:"This week so far", sub:`${sinceCount} entries` }
+  ];
+  archiveInfo.weeks.forEach(w => files.push({ id:w.id, icon:"📁", title:w.label, sub:`${w.count} entries` }));
+
+  files.forEach(f => {
+    const card = document.createElement("div");
+    card.className = "log-file-card fade-in";
+    card.innerHTML = `
+      <div class="log-file-icon">${f.icon}</div>
+      <div class="log-file-title">${esc(f.title)}</div>
+      <div class="log-file-sub">${esc(f.sub)}</div>
+    `;
+    card.onclick = () => openLogFile(f.id);
+    grid.appendChild(card);
+  });
+
+  if(archiveInfo.weeks.length === 0){
+    const note = document.createElement("div");
+    note.style.cssText = "grid-column:1/-1;text-align:center;color:#888;padding:10px 0;font-size:.85rem";
+    note.textContent = "A new file is saved every week.";
+    grid.appendChild(note);
+  }
+}
+
 function renderLogs(){
+  if(!logView){ renderLogFiles(); return; }
+
   grid.innerHTML = "";
 
   const search    = (document.getElementById("logSearchInput")?.value  || "").toLowerCase();
@@ -1359,7 +1390,7 @@ function renderLogs(){
     eventFilter.dataset.populated = "true";
   }
 
-  let list = logs.filter(log => {
+  let list = currentLogSource().filter(log => {
     const matchSearch = (log.action + log.detail + log.admin).toLowerCase().includes(search);
     const matchType   = typeVal === "all" || log.action.toLowerCase().includes(typeVal);
     const matchEvent  = eventVal === "all" || log.detail.toLowerCase().includes(eventVal.toLowerCase());
@@ -1371,8 +1402,22 @@ function renderLogs(){
     list = list.filter(log => log.time.includes(target));
   }
 
+  // bar at the top: back to the list of files
+  const bar = document.createElement("div");
+  bar.className = "log-file-bar";
+  bar.innerHTML = `
+    <button class="log-back-btn" type="button">← Log files</button>
+    <div class="log-file-title">${esc(logView.title)}</div>
+    <div class="log-file-count">${list.length} ${list.length === 1 ? "entry" : "entries"}</div>
+  `;
+  bar.querySelector("button").onclick = () => { logView = null; render(); loadArchives(); };
+  grid.appendChild(bar);
+
   if(list.length === 0){
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:#888;padding:40px">No logs found.</div>`;
+    const empty = document.createElement("div");
+    empty.style.cssText = "grid-column:1/-1;text-align:center;color:#888;padding:40px";
+    empty.textContent = "No logs found.";
+    grid.appendChild(empty);
     return;
   }
 
@@ -1400,7 +1445,7 @@ document.getElementById("logEventFilter")
 document.getElementById("exportLogsBtn")
   ?.addEventListener("click", () => {
     const rows = ["Time,Action,Detail,Admin"];
-    logs.forEach(l => {
+    currentLogSource().forEach(l => {
       const row = [l.time, l.action, l.detail, l.admin]
         .map(v => `"${(v||"").replace(/"/g,'""')}"`)
         .join(",");
@@ -1409,7 +1454,7 @@ document.getElementById("exportLogsBtn")
     const blob = new Blob([rows.join("\n")], { type:"text/csv" });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement("a");
-    a.href = url; a.download = "camera_checkout_logs.csv"; a.click();
+    a.href = url; a.download = `camera_checkout_logs${logView && logView.id !== "all" ? "_" + logView.id : ""}.csv`; a.click();
     URL.revokeObjectURL(url);
   });
 
@@ -1699,6 +1744,7 @@ async function handleScan(id){
       addLog("Admin Login", name);
       render();
       loadStaff();                 // fills the Staff tab
+      openPendingWeek();           // came from the weekly notification?
     } else {
       showModal(errorModal);
     }
@@ -2416,7 +2462,7 @@ function doSdCheckout(){
    Also bump the ?v= numbers in index.html to match.
 ================================================== */
 
-const APP_VERSION = "3.0.0";
+const APP_VERSION = "3.2.0";
 
 /* ==================================================
    DATA MIGRATION
@@ -2471,13 +2517,27 @@ async function boot(){
   if(needSeed) queueSave();
 
   startClock();
-  checkWeeklyReport();
   runSplash();
   refreshTabs();
   render();
   setInterval(pollServer, 5000);
+
+  if(pendingWeek){
+    setTimeout(() => showToast("Log in as an admin to open this week's logs."), 2400);
+  }
 }
 
 boot();
 
-if("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("/sw.js");
+
+  // the app was already open when a weekly notification was tapped
+  navigator.serviceWorker.addEventListener("message", e => {
+    if(e.data && e.data.type === "open-week" && e.data.week){
+      pendingWeek = e.data.week;
+      if(isAdminMode) openPendingWeek();
+      else showToast("Log in as an admin to open this week's logs.");
+    }
+  });
+}
