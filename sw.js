@@ -1,4 +1,4 @@
-/* Freedom Camera Checkout — service worker v3.0.0
+/* Freedom Camera Checkout — service worker v3.2.0
    Doesn't cache anything (so updates always show up).
    Its jobs: make the app installable and show notifications. */
 
@@ -17,7 +17,7 @@ self.addEventListener("push", event => {
   }
 
   event.waitUntil(
-        self.registration.showNotification(data.title || "Camera Checkout", {
+    self.registration.showNotification(data.title || "Camera Checkout", {
       body      : data.body || "",
       icon      : "/images/icons/icon-192.png",
       badge     : "/images/icons/badge-96.png",
@@ -27,17 +27,23 @@ self.addEventListener("push", event => {
   );
 });
 
-// tapping the notification opens (or focuses) the app
+// tapping a notification opens the app (and, for the weekly one, that week's logs)
 self.addEventListener("notificationclick", event => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || "/";
+
+  const url  = (event.notification.data && event.notification.data.url) || "/";
+  let   week = null;
+  try{ week = new URL(url, self.location.origin).searchParams.get("week"); } catch(e){}
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
       for(const c of list){
-        if("focus" in c) return c.focus();
+        if("focus" in c){
+          if(week) c.postMessage({ type: "open-week", week });   // app is already open
+          return c.focus();
+        }
       }
-      return self.clients.openWindow(url);
+      return self.clients.openWindow(url);                       // app was closed: ?week=... opens it
     })
   );
 });
