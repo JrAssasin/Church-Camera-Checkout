@@ -1,6 +1,6 @@
 /* ==================================================
    FREEDOM CAMERA CHECKOUT SYSTEM
-   app.js — v3.2.0
+   app.js — v3.3.0
 ================================================== */
 
 /* =========================
@@ -1836,23 +1836,32 @@ choiceCancel.onclick = () => {
 function openSdModal(){
   selectedSdCard = null;
 
-  // wire up the SD card buttons; cards that are already out are greyed out
-  document.querySelectorAll(".sd-btn").forEach(btn => {
-    const sdName = btn.dataset.sd;
-    const ok     = sdAvailableFor(sdName, scannedUser);
-    const sd     = findSd(sdName);
+  // build the buttons from the SD card list; cards that are already out are greyed out
+  const gridEl = sdModal.querySelector(".sd-grid");
+  gridEl.innerHTML = "";
+  gridEl.style.maxHeight = "45vh";      // lots of cards? the list scrolls
+  gridEl.style.overflowY = "auto";
+  gridEl.style.padding   = "2px";
 
-    btn.disabled  = !ok;
-    btn.innerHTML = ok
-      ? esc(sdName)
-      : `${esc(sdName)}<small>With ${esc(sd?.user)}</small>`;
+  sdCards.forEach(sd => {
+    const ok  = sdAvailableFor(sd.name, scannedUser);
+    const btn = document.createElement("button");
+    btn.type         = "button";
+    btn.className    = "sd-btn";
+    btn.dataset.sd   = sd.name;
+    btn.disabled     = !ok;
+    btn.innerHTML    = ok
+      ? esc(sd.name)
+      : `${esc(sd.name)}<small>With ${esc(sd.user)}</small>`;
 
     btn.onclick = () => {
       if(btn.disabled) return;
-      selectedSdCard = sdName;
+      selectedSdCard = sd.name;
       hideModal(sdModal);
       openEventModal();   // go to event selection next
     };
+
+    gridEl.appendChild(btn);
   });
 
   showModal(sdModal);
@@ -2424,12 +2433,117 @@ function renderSdCards(){
       };
 
       split.append(checkIn, checkOut);
-      controls.append(split);
+
+      const removeBtn = document.createElement("button");
+      removeBtn.className   = "admin-btn-disable";
+      removeBtn.textContent = "Remove SD Card";
+      removeBtn.onclick = e => { e.stopPropagation(); removeSdCard(sd.name); };
+
+      controls.append(split, removeBtn);
       card.appendChild(controls);
     }
 
     grid.appendChild(card);
   });
+
+  if(isAdminMode){
+    const addCard = document.createElement("div");
+    addCard.className = "camera-card add-camera-card";
+    addCard.innerHTML = `
+      <div class="camera-image add-camera-image">+</div>
+      <div class="camera-footer">Add SD Card</div>
+    `;
+    addCard.onclick = openAddSdModal;
+    grid.appendChild(addCard);
+  }
+}
+
+/* ---------- add / remove SD cards (admins) ---------- */
+
+let _sdAddModal = null;
+
+function openAddSdModal(){
+  if(!_sdAddModal){
+    const el = document.createElement("div");
+    el.className = "modal hidden";
+    el.innerHTML = `
+      <div class="modal-content">
+        <h2>Add SD Card</h2>
+        <p>Give the new SD card a name.</p>
+        <div class="form-group" style="margin-top:16px">
+          <input id="sdAddNameInput" type="text" maxlength="30" autocomplete="off" placeholder="e.g. SD Card 6">
+        </div>
+        <div id="sdAddError" style="color:#b51616;font-size:.85rem;min-height:1.2em"></div>
+        <div class="modal-actions">
+          <button id="sdAddSaveBtn"   type="button" style="background:#111;color:#fff">Add</button>
+          <button id="sdAddCancelBtn" type="button" style="background:#f0f0f0;color:#333">Cancel</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(el);
+
+    const input = el.querySelector("#sdAddNameInput");
+    const err   = el.querySelector("#sdAddError");
+
+    const save = () => {
+      const name = input.value.trim().replace(/\s+/g, " ");
+      if(!name){ err.textContent = "Enter a name."; return; }
+      if(sdCards.some(c => c.name.toLowerCase() === name.toLowerCase())){
+        err.textContent = "There is already an SD card with that name.";
+        return;
+      }
+      sdCards.push({ name, status:"in", user:"Available", event:null });
+      saveSdCards();
+      addLog("SD Card Added", name);
+      hideModal(el);
+      render();
+    };
+
+    el.querySelector("#sdAddSaveBtn").onclick   = save;
+    el.querySelector("#sdAddCancelBtn").onclick = () => hideModal(el);
+    input.addEventListener("keydown", e => { if(e.key === "Enter") save(); });
+
+    _sdAddModal = el;
+  }
+
+  // suggest the next number: "SD Card 6"
+  const nums = sdCards.map(c => (c.name.match(/^SD Card (\d+)$/i) || [])[1]).filter(Boolean).map(Number);
+  const next = nums.length ? Math.max(...nums) + 1 : sdCards.length + 1;
+
+  const input = _sdAddModal.querySelector("#sdAddNameInput");
+  input.value = `SD Card ${next}`;
+  _sdAddModal.querySelector("#sdAddError").textContent = "";
+  showModal(_sdAddModal);
+  setTimeout(() => { input.focus(); input.select(); }, 80);
+}
+
+function removeSdCard(name){
+  const sd = findSd(name);
+  if(!sd) return;
+
+  if(sd.status === "out"){
+    showToast(`${sd.name} is with ${sd.user}. Check it in first.`);
+    return;
+  }
+  if(sdCards.length <= 1){
+    showToast("Keep at least one SD card.");
+    return;
+  }
+
+  openGenericConfirm(
+    `Remove "${sd.name}"?`,
+    "It will be removed from the SD Cards tab and from the SD card list.",
+    () => {
+      const i = sdCards.findIndex(c => c.name === name);
+      if(i === -1) return;
+      sdCards.splice(i, 1);
+      cameras.forEach(c => { if(c.sdCard === name) c.sdCard = null; });
+      saveSdCards();
+      saveCameras();
+      addLog("SD Card Removed", name);
+      render();
+    }
+  );
 }
 
 function doSdCheckout(){
@@ -2462,7 +2576,7 @@ function doSdCheckout(){
    Also bump the ?v= numbers in index.html to match.
 ================================================== */
 
-const APP_VERSION = "3.2.0";
+const APP_VERSION = "3.3.0";
 
 /* ==================================================
    DATA MIGRATION
