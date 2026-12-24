@@ -1,6 +1,6 @@
 /* ==================================================
    FREEDOM CAMERA CHECKOUT SYSTEM
-   app.js — v3.3.0
+   app.js — v3.4.0
 ================================================== */
 
 /* =========================
@@ -451,24 +451,116 @@ function resetFlow(){
    SPLASH SCREEN
 ================================================== */
 
-function runSplash(){
-  const splash = document.getElementById("splashScreen");
-  const app    = document.querySelector(".app");
+const splashEl = document.getElementById("splashScreen");
+let splashParts = null;
 
-  if(!splash || !app) return;
+// adds a progress bar + status line to the splash screen
+function splashInit(){
+  if(!splashEl || splashParts) return;
 
-  // after 1.6s start exit
-  setTimeout(() => {
-    splash.classList.add("splash-out");
+  const dots = document.getElementById("splashDots");
+  if(dots) dots.style.display = "none";      // the dots were only decoration
 
-    // reveal app underneath
-    app.classList.add("app-visible");
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "width:min(260px,70vw);display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:4px;";
+  wrap.innerHTML = `
+    <div style="width:100%;height:6px;border-radius:999px;background:rgba(255,255,255,.18);overflow:hidden">
+      <div class="sp-fill" style="height:100%;width:4%;border-radius:999px;background:#fff;transition:width .35s ease"></div>
+    </div>
+    <div class="sp-text" style="color:#bbb;font-size:.85rem;min-height:1.3em;text-align:center">Starting...</div>
+    <button class="sp-btn" type="button" style="display:none;pointer-events:auto;border:none;border-radius:999px;background:#fff;color:#111;font-weight:700;height:40px;padding:0 22px;cursor:pointer"></button>
+  `;
+  splashEl.appendChild(wrap);
 
-    // remove splash from DOM after animation
-    setTimeout(() => {
-      splash.remove();
-    }, 600);
-  }, 1600);
+  splashParts = {
+    fill : wrap.querySelector(".sp-fill"),
+    text : wrap.querySelector(".sp-text"),
+    btn  : wrap.querySelector(".sp-btn")
+  };
+}
+
+function splashStatus(text, pct){
+  if(!splashParts) return;
+  splashParts.text.textContent = text;
+  splashParts.text.style.color = "";
+  if(pct != null) splashParts.fill.style.width = pct + "%";
+}
+
+// the server didn't answer: say so, and try again on its own every few seconds
+function splashWaitRetry(seconds){
+  return new Promise(resolve => {
+    if(!splashParts){ setTimeout(resolve, seconds * 1000); return; }
+
+    const { text, btn } = splashParts;
+    let left = seconds;
+
+    const done = () => {
+      clearInterval(timer);
+      btn.style.display = "none";
+      btn.onclick = null;
+      text.style.color = "";
+      resolve();
+    };
+    const show = () => { text.textContent = `Can't reach the server. Trying again in ${left}...`; };
+
+    text.style.color = "#ff9a9a";
+    btn.textContent  = "Try now";
+    btn.style.display = "inline-block";
+    btn.onclick = done;
+    show();
+
+    const timer = setInterval(() => { left--; if(left <= 0) done(); else show(); }, 1000);
+  });
+}
+
+// something broke while starting: say what, and offer a button
+function splashProblem(message, buttonLabel, onClick){
+  if(!splashParts) return;
+  const { text, btn } = splashParts;
+  text.textContent  = message;
+  text.style.color  = "#ff9a9a";
+  btn.textContent   = buttonLabel;
+  btn.style.display = "inline-block";
+  btn.onclick       = onClick;
+}
+
+// fade the splash away and reveal the app
+function finishSplash(){
+  const app = document.querySelector(".app");
+  if(!splashEl || !app) return;
+
+  splashEl.classList.add("splash-out");
+  app.classList.add("app-visible");
+  setTimeout(() => splashEl.remove(), 600);
+}
+
+function fetchWithTimeout(url, ms, opts){
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { ...(opts || {}), signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
+// load the pictures before showing the app, so nothing pops in afterwards
+function preloadImages(urls, onProgress, maxMs){
+  const list = [...new Set(urls.filter(Boolean))];
+  if(!list.length) return Promise.resolve();
+
+  return new Promise(resolve => {
+    let done = 0;
+    const timer = setTimeout(resolve, maxMs || 7000);     // never wait forever on one picture
+
+    list.forEach(src => {
+      const img  = new Image();
+      const step = () => {
+        done++;
+        onProgress(done, list.length);
+        if(done === list.length){ clearTimeout(timer); resolve(); }
+      };
+      img.onload  = step;
+      img.onerror = step;
+      img.src     = src;
+    });
+  });
 }
 
 /* ==================================================
@@ -2576,7 +2668,7 @@ function doSdCheckout(){
    Also bump the ?v= numbers in index.html to match.
 ================================================== */
 
-const APP_VERSION = "3.3.0";
+const APP_VERSION = "3.4.0";
 
 /* ==================================================
    DATA MIGRATION
@@ -2616,28 +2708,68 @@ function migrateData(){
 ================================================== */
 
 async function boot(){
+  window.__appStarted = true;      // lets index.html know the app code is running
+  splashInit();
+
+  const t0 = Date.now();
   let needSeed = false;
 
   try{
-    const res = await fetch("/api/state", { cache:"no-cache" });
-    const s   = await res.json();
+    // 1) connect to the server and load the shared data (keeps trying until it answers)
+    let s;
+    while(true){
+      splashStatus("Connecting to the server...", 15);
+      const slow = setTimeout(() => splashStatus("Still connecting... slow connection?", 18), 4000);
+      try{
+        const res = await fetchWithTimeout("/api/state", 8000, { cache:"no-cache" });
+        if(!res.ok) throw new Error("HTTP " + res.status);
+        s = await res.json();
+        clearTimeout(slow);
+        break;
+      } catch(err){
+        clearTimeout(slow);
+        console.warn("Server not reachable yet:", err);
+        await splashWaitRetry(5);
+      }
+    }
+
+    splashStatus("Loading cameras...", 50);
     if(s.data) applyServerState(s);
     else { serverRev = s.rev; needSeed = true; }   // first ever run
+
+    migrateData();
+    if(needSeed) queueSave();
+
+    // 2) load the pictures
+    splashStatus("Loading pictures...", 55);
+    const icons = ["cameras", "sdcard", "logs", "staff"]
+      .flatMap(n => [`images/ui/${n}_icon_on.png`, `images/ui/${n}_icon_off.png`]);
+
+    await preloadImages(
+      [...icons, "images/ui/admin_icon_on.png", "images/ui/admin_icon_off.png",
+       "images/ui/freedom_logo_on.png", ...cameras.map(c => c.image)],
+      (done, total) => splashStatus("Loading pictures...", 55 + Math.round(done / total * 35))
+    );
+
+    // 3) draw the screen
+    splashStatus("Almost ready...", 95);
+    startClock();
+    refreshTabs();
+    render();
+    setInterval(pollServer, 5000);
+
+    splashStatus("Ready", 100);
+    const shownFor = Date.now() - t0;
+    await new Promise(r => setTimeout(r, Math.max(300, 900 - shownFor)));   // don't flash by too fast
+    finishSplash();
   } catch(err){
-    console.warn("Server unreachable, using this device's data", err);
+    console.error("Startup failed:", err);
+    splashProblem("Something went wrong while loading.", "Reload", () => location.reload());
+    return;
   }
 
-  migrateData();
-  if(needSeed) queueSave();
-
-  startClock();
-  runSplash();
-  refreshTabs();
-  render();
-  setInterval(pollServer, 5000);
-
   if(pendingWeek){
-    setTimeout(() => showToast("Log in as an admin to open this week's logs."), 2400);
+    setTimeout(() => showToast("Log in as an admin to open this week's logs."), 1400);
   }
 }
 
